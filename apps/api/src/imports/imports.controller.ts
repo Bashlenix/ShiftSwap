@@ -17,6 +17,7 @@ import { readCsv } from './csv-reader';
 import { IMPORT_BODY_TOO_LARGE, type ImportUploadRequest } from './import-body';
 import { MemberImportApplier } from './member-import.applier';
 import { MemberImportPlanner } from './member-import.planner';
+import { ShiftImportApplier } from './shift-import.applier';
 import { ShiftImportPlanner } from './shift-import.planner';
 
 /** `dryRun` is exactly `true` or `false`; absent means a dry run. */
@@ -60,6 +61,7 @@ export class ImportsController {
     private readonly members: MemberImportPlanner,
     private readonly memberApplier: MemberImportApplier,
     private readonly shifts: ShiftImportPlanner,
+    private readonly shiftApplier: ShiftImportApplier,
   ) {}
 
   @Post('members')
@@ -101,8 +103,8 @@ export class ImportsController {
       if (errors.length > 0) {
         throw new DomainError('IMPORT_INVALID', 'The file cannot be imported', { rows: errors });
       }
-      // Placeholder until the shift applier lands (Task 5).
-      throw new DomainError('VALIDATION_FAILED', 'Applying a shift import is not available yet');
+      // One locked transaction that re-plans under its locks.
+      return this.shiftApplier.apply(org, csv.rows, csv.listSeparator);
     }
     return { dryRun: true, counts: plan.counts, errors, warnings: plan.warnings };
   }

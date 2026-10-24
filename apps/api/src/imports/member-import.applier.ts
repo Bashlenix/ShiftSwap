@@ -13,6 +13,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { shareLockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
+import { isExternalIdRace, isTxConflict } from './apply-retry';
 import type { CsvRow } from './csv-reader';
 import {
   MemberImportPlanner,
@@ -233,21 +234,4 @@ function covers(locked: LockSet, want: LockSet): boolean {
     (locked.admins || !want.admins) &&
     has(locked.skillIds, want.skillIds)
   );
-}
-
-/** Two imports created the same new external_id at once: the loser retries and updates. */
-function isExternalIdRace(e: unknown): boolean {
-  const err = e as { code?: unknown; meta?: unknown; message?: unknown } | null;
-  if (err?.code !== 'P2002') return false;
-  const text = JSON.stringify(err.meta ?? null) + String(err.message ?? '');
-  return text.includes('external_id') || text.includes('externalId');
-}
-
-/** Deadlock (40P01) or serialization failure (40001 / Prisma P2034): safe to retry. */
-function isTxConflict(e: unknown): boolean {
-  const err = e as { code?: unknown; meta?: unknown; message?: unknown } | null;
-  if (!err) return false;
-  if (err.code === 'P2034' || err.code === '40P01' || err.code === '40001') return true;
-  const text = JSON.stringify(err.meta ?? null) + String(err.message ?? '');
-  return /40P01|40001|deadlock detected|could not serialize/i.test(text);
 }

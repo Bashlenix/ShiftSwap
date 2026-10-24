@@ -26,8 +26,14 @@ export function toShiftDto(row: ShiftRow): ShiftDto {
   };
 }
 
+/** The fields an audit snapshot needs. */
+export type AuditableShift = Pick<
+  ShiftRow,
+  'startAt' | 'endAt' | 'assignedMembershipId' | 'skills'
+>;
+
 /** Audit snapshot: IDs and scheduling fields only. */
-export function toAuditSnapshot(row: ShiftRow) {
+export function toAuditSnapshot(row: AuditableShift) {
   return {
     startAt: row.startAt.toISOString(),
     endAt: row.endAt.toISOString(),

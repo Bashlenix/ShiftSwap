@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { readCsv } from '../src/imports/csv-reader';
 import type { Db } from '../src/imports/member-import.planner';
+import { ShiftImportApplier } from '../src/imports/shift-import.applier';
 import { ShiftImportPlanner } from '../src/imports/shift-import.planner';
 import { SHIFT_CSV_COLUMNS } from '@shiftswap/shared';
 import type { OrgContext } from '../src/tenancy/org-context.decorator';
@@ -437,15 +438,12 @@ describe('shift CSV import: dry run (SDD §22)', () => {
     ]);
   });
 
-  it('keeps apply unavailable: 422 with errors, 400 without', async () => {
+  it('apply with a row error returns 422 IMPORT_INVALID and writes nothing', async () => {
     const before = await shiftCount();
     const bad = await post(manager.cookie, csv(',2027-02-01,7:5,12:00,,,,'), '?dryRun=false');
     expect(bad.status).toBe(422);
     expect(bad.body.error.code).toBe('IMPORT_INVALID');
     expect(bad.body.error.details.rows).toEqual([err(2, 'start', 'INVALID_FORMAT')]);
-    const good = await post(manager.cookie, csv(',2027-02-01,07:00,12:00,,,,'), '?dryRun=false');
-    expect(good.status).toBe(400);
-    expect(good.body.error.code).toBe('VALIDATION_FAILED');
     expect(await shiftCount()).toBe(before);
   });
 
@@ -524,4 +522,452 @@ describe('shift CSV import: dry run (SDD §22)', () => {
     expect(large.count()).toBe(small.count());
     expect(large.count()).toBeLessThanOrEqual(6);
   });
+});
+
+describe('shift CSV import: apply (SDD §22)', () => {
+  let ctx: TestCtx;
+  let app: INestApplication;
+  let orgId: string;
+  let manager: { membershipId: string; cookie?: string };
+  let annaId: string;
+  let benId: string;
+  let caraId: string;
+  let kitchenId: string;
+  let barId: string;
+  let n = 0;
+  const ip = () => `10.5.${Math.floor(n / 250)}.${n++ % 250}`;
+  const csv = (...lines: string[]) => [HEADER, ...lines].join('\n') + '\n';
+  const post = (body: string, query: string) =>
+    api(app, manager.cookie)
+      .post(`/api/v1/orgs/${orgId}/imports/shifts${query}`)
+      .set('Content-Type', 'text/csv')
+      .set('X-Forwarded-For', ip())
+      .send(body);
+  const apply = (body: string) => post(body, '?dryRun=false');
+  const byExt = (externalId: string) =>
+    ctx.prisma.shift.findUniqueOrThrow({
+      where: { organizationId_externalId: { organizationId: orgId, externalId } },
+      include: { skills: { select: { skillId: true } } },
+    });
+  const skillIdsOf = (s: { skills: { skillId: string }[] }) =>
+    s.skills.map((x) => x.skillId).sort();
+  const counts = async () => ({
+    shifts: await ctx.prisma.shift.count({ where: { organizationId: orgId } }),
+    shiftSkills: await ctx.prisma.shiftSkill.count({ where: { shift: { organizationId: orgId } } }),
+    audits: await ctx.prisma.auditLog.count({ where: { organizationId: orgId } }),
+  });
+  /** A stored shift; times are UTC instants (Berlin is UTC+1 in winter, +2 in summer). */
+  const shift = (externalId: string, startAt: string, endAt: string, assignee: string | null) =>
+    ctx.prisma.shift.create({
+      data: {
+        organizationId: orgId,
+        externalId,
+        assignedMembershipId: assignee,
+        startAt: new Date(startAt),
+        endAt: new Date(endAt),
+      },
+    });
+  const openGiveAway = (shiftId: string, ownerId: string) =>
+    ctx.prisma.offer.create({
+      data: {
+        organizationId: orgId,
+        shiftId,
+        kind: 'GIVE_AWAY',
+        originalOwnerMembershipId: ownerId,
+        createdByMembershipId: ownerId,
+        expiresAt: new Date('2027-01-01T00:00:00Z'),
+      },
+    });
+  /**
+   * Runs `fn` right after the `call`-th planner call returns (1 = request level, 2 = first plan
+   * inside the apply transaction, before any lock, 3 = the re-plan under the locks).
+   */
+  const afterPlanCall = (call: number, fn: () => Promise<unknown>) => {
+    const planner = app.get(ShiftImportPlanner);
+    const original = planner.plan.bind(planner);
+    let calls = 0;
+    return jest.spyOn(planner, 'plan').mockImplementation(async (...args) => {
+      const plan = await original(...args);
+      if (++calls === call) await fn();
+      return plan;
+    });
+  };
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    app = ctx.app;
+    ({ orgId } = await makeOrg(ctx.prisma)); // Europe/Berlin, lead time 120 min
+    manager = await makeMember(ctx, orgId, { accessLevel: 'MANAGER' });
+    kitchenId = (
+      await ctx.prisma.skill.create({ data: { organizationId: orgId, name: 'Kitchen' } })
+    ).id;
+    barId = (await ctx.prisma.skill.create({ data: { organizationId: orgId, name: 'Bar' } })).id;
+    const member = (displayName: string, externalId: string) =>
+      ctx.prisma.membership.create({
+        data: { organizationId: orgId, displayName, accessLevel: 'EMPLOYEE', externalId },
+      });
+    annaId = (await member('Anna', 'A-1')).id;
+    benId = (await member('Ben', 'B-1')).id;
+    // The candidate has a login: notifications only go to members who can sign in.
+    caraId = (await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', name: 'Cara' })).membershipId;
+  });
+  afterAll(async () => {
+    await app?.close();
+    jest.restoreAllMocks();
+  });
+
+  it('creates and updates shifts in one go, marked as CSV and audited', async () => {
+    const u = await ctx.prisma.shift.create({
+      data: {
+        organizationId: orgId,
+        externalId: 'U-1',
+        assignedMembershipId: annaId,
+        startAt: new Date('2027-03-01T07:00:00Z'),
+        endAt: new Date('2027-03-01T15:00:00Z'),
+        location: 'Old',
+        skills: { create: [{ skillId: kitchenId }] },
+      },
+    });
+    const before = await counts();
+    const res = await apply(
+      csv(
+        'NEW-1,2027-03-02,08:00,16:00,Kitchen;Bar,A-1,Hall,Bring knife',
+        ',2027-03-03,22:00,06:00,,,,',
+        'U-1,2027-03-01,09:00,17:00,bar,B-1,,',
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      dryRun: false,
+      counts: { create: 2, update: 1, unchanged: 0 },
+      errors: [],
+      warnings: [],
+    });
+
+    const created = await byExt('NEW-1');
+    expect(created).toMatchObject({
+      source: 'CSV',
+      assignedMembershipId: annaId,
+      startAt: new Date('2027-03-02T07:00:00Z'),
+      endAt: new Date('2027-03-02T15:00:00Z'),
+      location: 'Hall',
+      notes: 'Bring knife',
+      version: 1,
+    });
+    expect(skillIdsOf(created)).toEqual([kitchenId, barId].sort());
+    const overnight = await ctx.prisma.shift.findFirstOrThrow({
+      where: { organizationId: orgId, startAt: new Date('2027-03-03T21:00:00Z') },
+    });
+    expect(overnight).toMatchObject({
+      source: 'CSV',
+      externalId: null,
+      assignedMembershipId: null,
+      endAt: new Date('2027-03-04T05:00:00Z'),
+      location: null,
+      notes: null,
+    });
+
+    const updated = await byExt('U-1');
+    expect(updated).toMatchObject({
+      source: 'MANUAL',
+      assignedMembershipId: benId,
+      startAt: new Date('2027-03-01T08:00:00Z'),
+      endAt: new Date('2027-03-01T16:00:00Z'),
+      location: null,
+      notes: null,
+      version: 2,
+    });
+    expect(skillIdsOf(updated)).toEqual([barId]);
+
+    expect(await counts()).toEqual({
+      shifts: before.shifts + 2,
+      shiftSkills: before.shiftSkills + 2, // +2 for NEW-1, U-1 swaps Kitchen for Bar
+      audits: before.audits + 3,
+    });
+    const audits = await ctx.prisma.auditLog.findMany({
+      where: { organizationId: orgId, entityId: { in: [created.id, overnight.id, u.id] } },
+    });
+    expect(audits).toHaveLength(3);
+    for (const a of audits) {
+      expect(a.actorMembershipId).toBe(manager.membershipId);
+      expect(a.metadata).toEqual({ source: 'CSV' });
+    }
+    expect(audits.find((a) => a.entityId === created.id)).toMatchObject({
+      action: 'shift.created',
+      entityType: 'shift',
+      after: {
+        startAt: '2027-03-02T07:00:00.000Z',
+        endAt: '2027-03-02T15:00:00.000Z',
+        assignedMembershipId: annaId,
+        requiredSkillIds: [kitchenId, barId].sort(),
+      },
+    });
+    expect(audits.find((a) => a.entityId === u.id)).toMatchObject({
+      action: 'shift.updated',
+      before: {
+        startAt: '2027-03-01T07:00:00.000Z',
+        endAt: '2027-03-01T15:00:00.000Z',
+        assignedMembershipId: annaId,
+        requiredSkillIds: [kitchenId],
+      },
+      after: {
+        startAt: '2027-03-01T08:00:00.000Z',
+        endAt: '2027-03-01T16:00:00.000Z',
+        assignedMembershipId: benId,
+        requiredSkillIds: [barId],
+      },
+    });
+  });
+
+  it('reports everything as unchanged when the same file is applied again', async () => {
+    await shift('RE-1', '2027-03-10T07:00:00Z', '2027-03-10T15:00:00Z', annaId);
+    const file = csv(
+      'RE-1,2027-03-10,10:00,14:00,Kitchen,A-1,Hall,',
+      'RE-2,2027-03-11,08:00,12:00,Bar,,,Note',
+    );
+    const first = await apply(file);
+    expect(first.status).toBe(200);
+    expect(first.body.counts).toEqual({ create: 1, update: 1, unchanged: 0 });
+    const before = await counts();
+    const versions = [(await byExt('RE-1')).version, (await byExt('RE-2')).version];
+    const again = await apply(file);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({
+      dryRun: false,
+      counts: { create: 0, update: 0, unchanged: 2 },
+      errors: [],
+      warnings: [],
+    });
+    expect(await counts()).toEqual(before);
+    expect([(await byExt('RE-1')).version, (await byExt('RE-2')).version]).toEqual(versions);
+  });
+
+  it('writes nothing when one row is bad (422 IMPORT_INVALID)', async () => {
+    await shift('BAD-U', '2027-03-20T07:00:00Z', '2027-03-20T15:00:00Z', null);
+    const before = await counts();
+    const res = await apply(
+      csv(
+        'BAD-1,2027-03-21,08:00,16:00,Kitchen,A-1,,',
+        'BAD-U,2027-03-20,09:00,16:00,Bar,,,',
+        'BAD-2,2027-03-22,08:00,16:00,Pastry,,,',
+      ),
+    );
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('IMPORT_INVALID');
+    expect(res.body.error.details.rows).toEqual([err(4, 'required_skills', 'UNKNOWN_SKILL')]);
+    expect(await counts()).toEqual(before);
+    expect((await byExt('BAD-U')).version).toBe(1);
+  });
+
+  it('a time change on a shift with an OPEN give-away invalidates PENDING acceptances (Review Focus 5)', async () => {
+    const s = await shift('OF-1', '2027-04-01T06:00:00Z', '2027-04-01T14:00:00Z', annaId);
+    const offer = await openGiveAway(s.id, annaId);
+    const acc = await ctx.prisma.acceptance.create({
+      data: { organizationId: orgId, offerId: offer.id, membershipId: caraId, status: 'PENDING' },
+    });
+    const res = await apply(csv('OF-1,2027-04-01,10:00,18:00,,A-1,,'));
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+
+    expect(await ctx.prisma.acceptance.findUniqueOrThrow({ where: { id: acc.id } })).toMatchObject({
+      status: 'INVALIDATED',
+      invalidatedReason: { code: 'SHIFT_CHANGED' },
+    });
+    const notes = await ctx.prisma.notification.findMany({
+      where: { organizationId: orgId, recipientMembershipId: caraId },
+    });
+    expect(notes.map((x) => x.type)).toEqual(['ACCEPTANCE_INVALIDATED']);
+    // Pending in the email outbox; the interceptor dispatches it after the request (SDD §23).
+    expect(notes[0].emailDispatchedAt).toBeNull();
+    const after = await ctx.prisma.offer.findUniqueOrThrow({ where: { id: offer.id } });
+    expect(after.status).toBe('OPEN');
+    // New start 10:00 Berlin (08:00Z) minus the 120 min lead time.
+    expect(after.expiresAt).toEqual(new Date('2027-04-01T06:00:00Z'));
+  });
+
+  it('an assignee change cancels the OPEN offer with SHIFT_REASSIGNED', async () => {
+    const s = await shift('RA-1', '2027-04-05T06:00:00Z', '2027-04-05T14:00:00Z', annaId);
+    const offer = await openGiveAway(s.id, annaId);
+    const res = await apply(csv('RA-1,2027-04-05,08:00,16:00,,B-1,,'));
+    expect(res.status).toBe(200);
+    expect(await ctx.prisma.offer.findUniqueOrThrow({ where: { id: offer.id } })).toMatchObject({
+      status: 'CANCELLED',
+      cancelReason: 'SHIFT_REASSIGNED',
+    });
+    expect((await byExt('RA-1')).assignedMembershipId).toBe(benId);
+  });
+
+  it('a manual overlapping shift created after a clean dry run makes the apply fail with OVERLAP (Review Focus 1)', async () => {
+    const file = csv('OV-1,2027-05-01,08:00,16:00,,A-1,,');
+    const dry = await post(file, '?dryRun=true');
+    expect(dry.body).toMatchObject({ counts: { create: 1 }, errors: [] });
+    const manual = await api(app, manager.cookie).post(`/api/v1/orgs/${orgId}/shifts`).send({
+      startAt: '2027-05-01T08:00:00Z',
+      endAt: '2027-05-01T10:00:00Z',
+      assignedMembershipId: annaId,
+    });
+    expect(manual.status).toBe(201);
+    const before = await counts();
+    const res = await apply(file);
+    expect(res.status).toBe(422);
+    expect(res.body.error.details.rows).toEqual([err(2, null, 'OVERLAP')]);
+    expect(await counts()).toEqual(before);
+  });
+
+  it('re-plans under its locks: an overlap landing before the locks gives OVERLAP', async () => {
+    const spy = afterPlanCall(2, () =>
+      shift('OV-OUT', '2027-05-02T08:00:00Z', '2027-05-02T09:00:00Z', annaId),
+    );
+    try {
+      const before = await counts();
+      const res = await apply(csv('OV-2,2027-05-02,08:00,16:00,,A-1,,'));
+      expect(res.status).toBe(422);
+      expect(res.body.error.details.rows).toEqual([err(2, null, 'OVERLAP')]);
+      expect(await counts()).toEqual({ ...before, shifts: before.shifts + 1 });
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('retries when the re-plan needs a lock it did not take (create became an update)', async () => {
+    const spy = afterPlanCall(2, () =>
+      shift('LC-1', '2027-05-03T06:00:00Z', '2027-05-03T07:00:00Z', null),
+    );
+    try {
+      const res = await apply(csv('LC-1,2027-05-03,08:00,16:00,Bar,,,'));
+      expect(res.status).toBe(200);
+      expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+      // Request plan + (plan, re-plan) of the failed attempt + (plan, re-plan) of the retry.
+      expect(spy).toHaveBeenCalledTimes(5);
+      const lc = await byExt('LC-1');
+      expect(lc).toMatchObject({ startAt: new Date('2027-05-03T06:00:00Z'), source: 'MANUAL' });
+      expect(lc.endAt).toEqual(new Date('2027-05-03T14:00:00Z'));
+      expect(skillIdsOf(lc)).toEqual([barId]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('retries when another writer inserts the same new external_id after the re-plan', async () => {
+    const spy = afterPlanCall(3, () =>
+      shift('PK-1', '2027-05-04T06:00:00Z', '2027-05-04T07:00:00Z', null),
+    );
+    try {
+      const res = await apply(csv('PK-1,2027-05-04,08:00,16:00,,,,'));
+      expect(res.status).toBe(200);
+      expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+      expect(spy).toHaveBeenCalledTimes(5);
+      expect((await byExt('PK-1')).endAt).toEqual(new Date('2027-05-04T14:00:00Z'));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('retries when an OPEN offer appears between the offer lock and the shift lock', async () => {
+    const s = await shift('OS-1', '2027-05-05T06:00:00Z', '2027-05-05T14:00:00Z', annaId);
+    const applier = app.get(ShiftImportApplier);
+    const target = applier as unknown as {
+      lockOpenOffers: (...a: unknown[]) => Promise<string[]>;
+    };
+    const original = target.lockOpenOffers.bind(applier);
+    let offerId: string | undefined;
+    let calls = 0;
+    const spy = jest.spyOn(target, 'lockOpenOffers').mockImplementation(async (...args) => {
+      const locked = await original(...args);
+      if (++calls === 1) offerId = (await openGiveAway(s.id, annaId)).id;
+      return locked;
+    });
+    try {
+      const res = await apply(csv('OS-1,2027-05-05,10:00,18:00,,A-1,,'));
+      expect(res.status).toBe(200);
+      expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+      expect(spy).toHaveBeenCalledTimes(2);
+      // The retry held the new offer and moved its expiry with the shift.
+      const offer = await ctx.prisma.offer.findUniqueOrThrow({ where: { id: offerId! } });
+      expect(offer.expiresAt).toEqual(new Date('2027-05-05T06:00:00Z'));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('runs alongside a manual PATCH of the same shift without deadlock or lost update', async () => {
+    for (let i = 0; i < 5; i++) {
+      const ext = `CC-${i}`;
+      const day = `2027-06-${String(i + 1).padStart(2, '0')}`;
+      const s = await shift(ext, `${day}T06:00:00Z`, `${day}T14:00:00Z`, annaId);
+      const [imp, patch] = await Promise.all([
+        apply(csv(`${ext},${day},10:00,18:00,Kitchen,A-1,,`)),
+        api(app, manager.cookie)
+          .patch(`/api/v1/orgs/${orgId}/shifts/${s.id}`)
+          .send({ version: 1, notes: 'manual' }),
+      ]);
+      expect([200, 409]).toContain(imp.status);
+      expect([200, 409]).toContain(patch.status);
+      if (imp.status === 409) expect(imp.body.error.code).toBe('VERSION_CONFLICT');
+      if (patch.status === 409) expect(patch.body.error.code).toBe('VERSION_CONFLICT');
+      const wins = [imp, patch].filter((r) => r.status === 200).length;
+      expect(wins).toBeGreaterThanOrEqual(1);
+      const final = await byExt(ext);
+      expect(final.version).toBe(1 + wins);
+      if (imp.status === 200) {
+        // The import ran last (or alone): its values stand.
+        expect(final.startAt).toEqual(new Date(`${day}T08:00:00Z`));
+        expect(final.notes).toBeNull();
+        expect(skillIdsOf(final)).toEqual([kitchenId]);
+      } else {
+        expect(final.notes).toBe('manual');
+      }
+    }
+  }, 30_000);
+
+  it('a PATCH that waits behind the shift lock of the apply gets VERSION_CONFLICT afterwards', async () => {
+    const s = await shift('BL-1', '2027-06-10T06:00:00Z', '2027-06-10T14:00:00Z', annaId);
+    let patch: Promise<{ status: number; body: { error?: { code: string } } }> | undefined;
+    // After the re-plan under the locks: start the PATCH and wait until it blocks on a lock.
+    const spy = afterPlanCall(3, async () => {
+      patch = api(app, manager.cookie)
+        .patch(`/api/v1/orgs/${orgId}/shifts/${s.id}`)
+        .send({ version: 1, notes: 'manual' })
+        .then((r) => r);
+      const until = Date.now() + 5000;
+      for (;;) {
+        const [{ n: waiting }] = await ctx.prisma.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE wait_event_type = 'Lock' AND datname = current_database()`;
+        if (waiting > 0) break;
+        if (Date.now() > until) throw new Error('PATCH never blocked');
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    });
+    try {
+      const imp = await apply(csv('BL-1,2027-06-10,10:00,18:00,,A-1,,'));
+      expect(imp.status).toBe(200);
+      const res = await patch!;
+      expect(res.status).toBe(409);
+      expect(res.body.error?.code).toBe('VERSION_CONFLICT');
+      const final = await byExt('BL-1');
+      expect(final).toMatchObject({ version: 2, notes: null });
+      expect(final.startAt).toEqual(new Date('2027-06-10T08:00:00Z'));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('applies 1,000 new rows in under 20 s', async () => {
+    const rows = Array.from({ length: 1000 }, (_, i) => {
+      const day = new Date(Date.UTC(2028, 0, 1) + Math.floor(i / 10) * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      const hour = String(6 + (i % 10)).padStart(2, '0');
+      return `PERF-${String(i).padStart(4, '0')},${day},${hour}:00,${hour}:30,Kitchen,,Hall,`;
+    });
+    const started = Date.now();
+    const res = await apply(csv(...rows));
+    const ms = Date.now() - started;
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toEqual({ create: 1000, update: 0, unchanged: 0 });
+    console.log(`shift import apply: 1000 rows in ${ms} ms`);
+    expect(ms).toBeLessThan(20_000);
+  }, 60_000);
 });
