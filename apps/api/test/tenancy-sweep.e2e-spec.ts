@@ -568,6 +568,20 @@ describe('tenancy and permission sweep', () => {
       foreign: [],
     },
     {
+      route: 'POST orgs/:orgId/imports/shifts',
+      actor: 'manager',
+      expected: 200,
+      managerOnly: true,
+      // Ids travel only inside the CSV (dry run, nothing written); the foreign-reference cases
+      // live in imports-shifts.e2e-spec.ts. The orgId swap is the only cross-tenant variant here.
+      setup: async () => ({
+        params: base(),
+        query: '?dryRun=true',
+        csv: 'external_id,date,start,end,required_skills,assignee_external_id,location,notes\n,2030-01-07,08:00,12:00,,,,\n',
+      }),
+      foreign: [],
+    },
+    {
       route: 'POST orgs/:orgId/notifications/read',
       actor: 'employee',
       expected: 204,

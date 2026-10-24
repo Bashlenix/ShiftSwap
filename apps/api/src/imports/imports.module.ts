@@ -3,6 +3,7 @@ import { MEMBERS_ENV, MembersService } from '../members/members.service';
 import { ImportsController } from './imports.controller';
 import { MemberImportApplier } from './member-import.applier';
 import { MemberImportPlanner } from './member-import.planner';
+import { ShiftImportPlanner } from './shift-import.planner';
 
 /**
  * CSV import/export (SDD §22). The throttler options and storage come from the global
@@ -19,6 +20,7 @@ export class ImportsModule {
       providers: [
         MemberImportPlanner,
         MemberImportApplier,
+        ShiftImportPlanner,
         MembersService,
         { provide: MEMBERS_ENV, useValue: env },
       ],
