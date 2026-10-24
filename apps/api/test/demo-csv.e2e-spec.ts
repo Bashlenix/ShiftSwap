@@ -86,13 +86,13 @@ describe('sample CSV files against the demo seed', () => {
     expect(created).toHaveLength(2);
     const overnight = created.find((s) => s.endAt.getUTCDate() !== s.startAt.getUTCDate())!;
     expect(overnight).toBeDefined();
-    for (const s of created) expect(s.startAt.getUTCFullYear()).toBe(2027);
+    for (const s of created) expect(s.startAt.getUTCFullYear()).toBe(2030);
 
     const s1007 = await ctx.prisma.shift.findFirstOrThrow({
       where: { organizationId: orgId, externalId: 'S-1007' },
       include: { assignedMembership: true },
     });
-    expect(s1007.startAt.getUTCFullYear()).toBe(2027);
+    expect(s1007.startAt.getUTCFullYear()).toBe(2030);
     expect(s1007.assignedMembership?.displayName).toBe('Tom Becker');
     expect(s1007.source).toBe('MANUAL');
   });

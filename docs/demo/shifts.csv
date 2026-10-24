@@ -1,4 +1,4 @@
 external_id,date,start,end,required_skills,assignee_external_id,location,notes
-S-2001,2027-01-12,08:00,14:00,Barista,E-003,Counter,Opening shift
-S-2002,2027-01-13,22:00,06:00,Service,E-004,Main room,Night event
-S-1007,2027-01-14,11:00,17:00,Barista;Service,E-002,,Moved by import
+S-2001,2030-06-11,08:00,14:00,Barista,E-003,Counter,Opening shift
+S-2002,2030-06-12,22:00,06:00,Service,E-004,Main room,Night event
+S-1007,2030-06-13,11:00,17:00,Barista;Service,E-002,,Moved by import
