@@ -213,7 +213,7 @@ export class ShiftImportPlanner {
       newStarts.length
         ? db.shift.findMany({
             where: { organizationId: org.orgId, deletedAt: null, startAt: { in: newStarts } },
-            select: { startAt: true, endAt: true, assignedMembershipId: true },
+            select: { id: true, startAt: true, endAt: true, assignedMembershipId: true },
           })
         : [],
     ]);
@@ -227,9 +227,6 @@ export class ShiftImportPlanner {
     );
     const dupKey = (startAt: Date, endAt: Date, assignee: string | null) =>
       `${startAt.getTime()}|${endAt.getTime()}|${assignee ?? ''}`;
-    const existingKeys = new Set(
-      sameStart.map((s) => dupKey(s.startAt, s.endAt, s.assignedMembershipId)),
-    );
 
     // 3. Row rules against the org and the rest of the file.
     type Resolved = {
@@ -290,17 +287,6 @@ export class ShiftImportPlanner {
         }
       }
 
-      if (
-        p.externalId === '' &&
-        p.range &&
-        existingKeys.has(dupKey(p.range.startAt, p.range.endAt, assigneeId))
-      ) {
-        warnings.push({
-          row: line,
-          code: 'POSSIBLE_DUPLICATE',
-          message: 'A shift with the same time and assignee already exists.',
-        });
-      }
       resolved.push({ p, target, skillIds, assigneeId });
     }
 
@@ -360,7 +346,25 @@ export class ShiftImportPlanner {
       }
     }
 
-    // 5. Ops for rows without errors.
+    // 5. POSSIBLE_DUPLICATE, for rows without errors only. A shift this file updates is compared
+    // by its new time (from its row), never by its old one.
+    const existingKeys = new Set(
+      sameStart
+        .filter((s) => !updatedIds.has(s.id))
+        .map((s) => dupKey(s.startAt, s.endAt, s.assignedMembershipId)),
+    );
+    for (const { p, assigneeId } of resolved) {
+      if (p.externalId !== '' || !p.range || badLines.has(p.line)) continue;
+      if (existingKeys.has(dupKey(p.range.startAt, p.range.endAt, assigneeId))) {
+        warnings.push({
+          row: p.line,
+          code: 'POSSIBLE_DUPLICATE',
+          message: 'A shift with the same time and assignee already exists.',
+        });
+      }
+    }
+
+    // 6. Ops for rows without errors.
     const ops: ShiftOp[] = [];
     for (const { p, target, skillIds, assigneeId } of resolved) {
       if (badLines.has(p.line) || !p.range) continue;

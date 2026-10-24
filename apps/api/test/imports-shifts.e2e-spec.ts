@@ -343,7 +343,12 @@ describe('shift CSV import: dry run (SDD §22)', () => {
         ',2027-01-11,08:00,16:00,,A-1,,', // a new shift takes its old slot
       ),
     );
-    expect(moved.body).toMatchObject({ counts: { create: 1, update: 1 }, errors: [] });
+    expect(moved.body).toEqual({
+      dryRun: true,
+      counts: { create: 1, update: 1, unchanged: 0 },
+      errors: [],
+      warnings: [],
+    });
 
     // Moving Ben's shift onto Anna's existing S-1 slot does overlap.
     const clash = await post(
@@ -371,6 +376,22 @@ describe('shift CSV import: dry run (SDD §22)', () => {
     expect(JSON.stringify(res.body)).not.toContain(foreignMemberId);
     const foreign = await ctx.prisma.shift.findUniqueOrThrow({ where: { id: foreignShiftId } });
     expect(foreign.version).toBe(1);
+  });
+
+  it('gives only the error, never POSSIBLE_DUPLICATE, for a duplicate row with an error', async () => {
+    const res = await post(
+      manager.cookie,
+      csv(
+        ',2027-01-11,08:00,16:00,,A-1,,', // equals S-1 (assigned): overlaps it
+        ',2027-01-13,10:00,14:00,Juggling,,,', // equals the unassigned shift, unknown skill
+      ),
+    );
+    expect(res.body).toEqual({
+      dryRun: true,
+      counts: { create: 0, update: 0, unchanged: 0 },
+      errors: [err(2, null, 'OVERLAP'), err(3, 'required_skills', 'UNKNOWN_SKILL')],
+      warnings: [],
+    });
   });
 
   it('warns POSSIBLE_DUPLICATE for a new row equal to an existing shift', async () => {
