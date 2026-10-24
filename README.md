@@ -40,6 +40,12 @@ Seeded shifts are relative to today (Europe/Berlin) and reset on every API start
 7. Log in as Anna → Availability → Weekly preferences: set a time to Preferred or Avoid. Preferences only affect ranking; they never block a shift. Lukas and Mia have seeded preferences that change the ranking Tom sees in step 1 (Lukas +40, Mia +0).
 8. Swap events send email: after Tom approves Lukas in step 1, Lukas gets an email in the demo inbox (`/mailpit/`).
 9. Log in as a non-admin demo account (for example Anna or Mia) → Account → Delete account. Deleting a demo account lasts only until the Codespace restarts, because the demo data is re-seeded on every API start. Maria and Sara are the only admins of their organisations, so deleting them is blocked with "You are the last admin of {organisation name}. Make another member an admin first."
+10. Log in as Tom (manager) → Import / Export (nav) → pick `docs/demo/members.csv` → Check file → Import. This invites Nina (`nina@shiftswap.test`, EMPLOYEE), adds Felix Neumann as a placeholder and sets Anna's weekly limit to 25 hours. Then do the same with `docs/demo/shifts.csv`: it adds two shifts (one overnight) and moves S-1007 to a new date. The sample shifts use fixed 2027 dates, because the seeded shifts are relative to today and the files must stay valid as time passes. Check file shows what would change without writing anything; Import applies it. Rules to know:
+    - A row is matched by its `external_id` (the seed gives Café Lindenhof members `E-001`…`E-006` and shifts `S-1001`…`S-1008`). A row without one always creates.
+    - A `shiftswap:<id>` value means the app's own internal id. Exports use it for rows without an `external_id`, so an exported file can be imported again. An unknown `shiftswap:` id, or one from another organisation, in `external_id` gives INVALID_FORMAT.
+    - Overlapping shifts for the same person are an error (OVERLAP), within the file or against existing shifts. Imports never delete anything.
+    - Export shifts as CSV (a date range of at most 366 days) from the same page.
+    - The sample files never touch Mia (`E-005`), so they still work after you deactivate her in step 6. A deactivated member in a file gives MEMBER_DEACTIVATED.
 
 Demo inbox: open `/mailpit/` on the app address (the same address as the app, for example `<app address>/mailpit/`).
 

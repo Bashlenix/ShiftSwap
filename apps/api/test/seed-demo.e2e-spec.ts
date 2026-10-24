@@ -223,6 +223,58 @@ describe('seedDemo', () => {
       expect(pref('Mia Hoffmann')).toBe(0);
     });
 
+    it('gives Lindenhof members and shifts stable external ids for the sample CSVs', async () => {
+      const org = await prisma.organization.findFirstOrThrow({ where: { name: 'Café Lindenhof' } });
+      const members = await prisma.membership.findMany({
+        where: { organizationId: org.id, externalId: { not: null } },
+        orderBy: { externalId: 'asc' },
+      });
+      expect(members.map((m) => [m.externalId, m.displayName])).toEqual([
+        ['E-001', 'Maria Keller'],
+        ['E-002', 'Tom Becker'],
+        ['E-003', 'Anna Schmidt'],
+        ['E-004', 'Lukas Wolf'],
+        ['E-005', 'Mia Hoffmann'],
+        ['E-006', 'Paul Weber'],
+      ]);
+      const jonas = await prisma.membership.findFirstOrThrow({
+        where: { displayName: 'Jonas Braun' },
+      });
+      expect(jonas.externalId).toBeNull();
+      const shifts = await prisma.shift.findMany({
+        where: { organizationId: org.id },
+        orderBy: { externalId: 'asc' },
+        include: { assignedMembership: true },
+      });
+      expect(shifts.map((s) => s.externalId)).toEqual([
+        'S-1001',
+        'S-1002',
+        'S-1003',
+        'S-1004',
+        'S-1005',
+        'S-1006',
+        'S-1007',
+        'S-1008',
+      ]);
+      expect(shifts.every((s) => s.source === 'MANUAL')).toBe(true);
+      expect(shifts.find((s) => s.externalId === 'S-1007')!.assignedMembership?.displayName).toBe(
+        'Tom Becker',
+      );
+      const seeblick = await prisma.organization.findFirstOrThrow({
+        where: { name: 'Hotel Seeblick' },
+      });
+      expect(
+        await prisma.membership.count({
+          where: { organizationId: seeblick.id, externalId: { not: null } },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.shift.count({
+          where: { organizationId: seeblick.id, externalId: { not: null } },
+        }),
+      ).toBe(0);
+    });
+
     it('offers: give-away by Anna with Lukas first, open shift by Tom', async () => {
       const give = await prisma.offer.findFirstOrThrow({
         where: { kind: 'GIVE_AWAY' },
