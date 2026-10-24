@@ -196,7 +196,7 @@ export class ShiftsService {
         );
       }
 
-      const after = await this.updateInTx(
+      await this.updateInTx(
         tx,
         org,
         shiftId,
@@ -211,6 +211,7 @@ export class ShiftsService {
         },
         { version: input.version },
       );
+      const after = await this.findInOrg(org.orgId, shiftId, tx);
       return { shift: toShiftDto(after), warnings: await this.warningsFor(tx, org, after) };
     });
   }
@@ -220,7 +221,8 @@ export class ShiftsService {
    * `shift.updated`. The caller holds the locks in the order offer -> shift -> membership ->
    * skills and has validated the values. An undefined field stays as it is. With
    * `opts.version` the write is optimistic (409 on a miss); an import passes none, because it
-   * re-read the shift under its lock. `opts.marks` tags an import in the audit.
+   * re-read the shift under its lock. `opts.marks` tags an import in the audit. Returns nothing:
+   * a caller that needs the row re-reads it.
    */
   async updateInTx(
     tx: Tx,
@@ -229,7 +231,7 @@ export class ShiftsService {
     before: AuditableShift,
     patch: ShiftPatch,
     opts: { version?: number; marks?: ShiftImportMarks } = {},
-  ): Promise<ShiftRow> {
+  ): Promise<void> {
     const { count } = await tx.shift.updateMany({
       where: {
         id: shiftId,
@@ -275,7 +277,17 @@ export class ShiftsService {
       },
       org.membershipId,
     );
-    const after = await this.findInOrg(org.orgId, shiftId, tx);
+    // The stored state, built without a re-read: the shift is locked, and `onShiftChanged`
+    // only touches the offer and its acceptances.
+    const after: AuditableShift = {
+      startAt: patch.startAt,
+      endAt: patch.endAt,
+      assignedMembershipId:
+        patch.assignedMembershipId !== undefined
+          ? patch.assignedMembershipId
+          : before.assignedMembershipId,
+      skills: skillIds ? skillIds.map((skillId) => ({ skillId })) : before.skills,
+    };
     await this.audit.record(tx, {
       orgId: org.orgId,
       actorMembershipId: org.membershipId,
@@ -286,7 +298,6 @@ export class ShiftsService {
       after: toAuditSnapshot(after),
       ...(opts.marks ? { metadata: { source: opts.marks.source } } : {}),
     });
-    return after;
   }
 
   async remove(org: OrgContext, shiftId: string, version: number): Promise<void> {

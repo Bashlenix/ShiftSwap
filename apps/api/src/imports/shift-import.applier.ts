@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ShiftsService } from '../shifts/shifts.service';
 import { shareLockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { isExternalIdRace, isTxConflict } from './apply-retry';
+import { isExternalIdRace, isTxConflict, isTxTimeout, tooLargeToApply } from './apply-retry';
 import type { CsvRow } from './csv-reader';
 import type { Db } from './member-import.planner';
 import { ShiftImportPlanner, type ShiftOp, type ShiftPlan } from './shift-import.planner';
@@ -43,6 +43,8 @@ class LocksChanged extends Error {}
 @Injectable()
 export class ShiftImportApplier {
   private readonly logger = new Logger(ShiftImportApplier.name);
+  /** Transaction timeout; a field so a test can shorten it. */
+  timeoutMs = APPLY_TIMEOUT_MS;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -55,11 +57,13 @@ export class ShiftImportApplier {
       try {
         const plan = await this.prisma.$transaction(
           (tx) => this.applyInTx(tx, org, rows, listSeparator),
-          { timeout: APPLY_TIMEOUT_MS },
+          { timeout: this.timeoutMs },
         );
         this.logger.log({ orgId: org.orgId, ...plan.counts }, 'shift import applied');
         return { dryRun: false, counts: plan.counts, errors: [], warnings: plan.warnings };
       } catch (e) {
+        // Past the timeout the transaction rolled back; a retry would time out again.
+        if (isTxTimeout(e)) throw tooLargeToApply();
         // Retry when the data moved under us; the rolled-back attempt wrote nothing.
         if (!(e instanceof LocksChanged) && !isExternalIdRace(e) && !isTxConflict(e)) throw e;
         if (attempt >= MAX_ATTEMPTS) {

@@ -13,7 +13,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { shareLockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { isExternalIdRace, isTxConflict } from './apply-retry';
+import { isExternalIdRace, isTxConflict, isTxTimeout, tooLargeToApply } from './apply-retry';
 import type { CsvRow } from './csv-reader';
 import {
   MemberImportPlanner,
@@ -49,6 +49,8 @@ type UpdateOp = Extract<MemberOp, { kind: 'update' }>;
 @Injectable()
 export class MemberImportApplier {
   private readonly logger = new Logger(MemberImportApplier.name);
+  /** Transaction timeout; a field so a test can shorten it. */
+  timeoutMs = APPLY_TIMEOUT_MS;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -68,11 +70,13 @@ export class MemberImportApplier {
         const plan = await withAfterCommit(
           this.prisma,
           (tx, after) => this.applyInTx(tx, after, org, rows, listSeparator, appOrigin),
-          { timeout: APPLY_TIMEOUT_MS },
+          { timeout: this.timeoutMs },
         );
         this.logger.log({ orgId: org.orgId, ...plan.counts }, 'member import applied');
         return { dryRun: false, counts: plan.counts, errors: [], warnings: plan.warnings };
       } catch (e) {
+        // Past the timeout the transaction rolled back; a retry would time out again.
+        if (isTxTimeout(e)) throw tooLargeToApply();
         // Retry when the data moved under us; the rolled-back attempt wrote and sent nothing.
         if (!(e instanceof LocksChanged) && !isExternalIdRace(e) && !isTxConflict(e)) throw e;
         if (attempt >= MAX_ATTEMPTS) {

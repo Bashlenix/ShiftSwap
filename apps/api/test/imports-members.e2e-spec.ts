@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { createApp } from '../src/app.factory';
+import { MemberImportApplier } from '../src/imports/member-import.applier';
 import { MemberImportPlanner } from '../src/imports/member-import.planner';
 import { MailService } from '../src/mail/mail.service';
 import {
@@ -589,6 +590,34 @@ describe('member CSV import: apply (SDD §22)', () => {
       expect(pk[0].displayName).toBe('Dup New');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('a transaction timeout gives 422 TOO_MANY_ROWS, writes nothing and is not retried', async () => {
+    const applier = app.get(MemberImportApplier) as unknown as { timeoutMs: number };
+    const timeoutMs = applier.timeoutMs;
+    applier.timeoutMs = 300;
+    // Sleeps inside the transaction, after the first plan, past the shortened timeout.
+    const spy = afterPlanCall(2, () => new Promise((r) => setTimeout(r, 800)));
+    try {
+      const before = await snapshot();
+      const res = await apply(manager.cookie, csv('TO-1,Tim Out,timeout@shiftswap.test,,,'));
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('IMPORT_INVALID');
+      expect(res.body.error.details.rows).toEqual([
+        {
+          row: 0,
+          column: null,
+          code: 'TOO_MANY_ROWS',
+          message: 'This file is too large to import at once. Split it into smaller files.',
+        },
+      ]);
+      expect(spy).toHaveBeenCalledTimes(2);
+      await new Promise((r) => setTimeout(r, 600)); // let the abandoned callback run out
+      expect(await snapshot()).toEqual(before);
+    } finally {
+      spy.mockRestore();
+      applier.timeoutMs = timeoutMs;
     }
   });
 

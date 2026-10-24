@@ -1012,6 +1012,81 @@ describe('shift CSV import: apply (SDD §22)', () => {
     }
   });
 
+  it('a transaction timeout gives 422 TOO_MANY_ROWS, writes nothing and is not retried', async () => {
+    const applier = app.get(ShiftImportApplier) as unknown as { timeoutMs: number };
+    const timeoutMs = applier.timeoutMs;
+    applier.timeoutMs = 300;
+    // Sleeps inside the transaction, after the first plan, past the shortened timeout.
+    const spy = afterPlanCall(2, () => new Promise((r) => setTimeout(r, 800)));
+    try {
+      const before = await counts();
+      const res = await apply(csv('TO-1,2027-07-01,08:00,16:00,Kitchen,A-1,,'));
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('IMPORT_INVALID');
+      expect(res.body.error.details.rows).toEqual([
+        {
+          row: 0,
+          column: null,
+          code: 'TOO_MANY_ROWS',
+          message: 'This file is too large to import at once. Split it into smaller files.',
+        },
+      ]);
+      expect(spy).toHaveBeenCalledTimes(2);
+      await new Promise((r) => setTimeout(r, 600)); // let the abandoned callback run out
+      expect(await counts()).toEqual(before);
+    } finally {
+      spy.mockRestore();
+      applier.timeoutMs = timeoutMs;
+    }
+  });
+
+  it('applies a past shift whose holder was deactivated, keeping the holder', async () => {
+    const gone = await ctx.prisma.membership.create({
+      data: {
+        organizationId: orgId,
+        displayName: 'Gone',
+        accessLevel: 'EMPLOYEE',
+        externalId: 'G-1',
+        status: 'DEACTIVATED',
+      },
+    });
+    await shift('PAST-1', '2026-01-05T07:00:00Z', '2026-01-05T15:00:00Z', gone.id);
+    const res = await apply(csv('PAST-1,2026-01-05,08:00,15:00,,G-1,,Left early'));
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+    expect(await byExt('PAST-1')).toMatchObject({
+      assignedMembershipId: gone.id,
+      endAt: new Date('2026-01-05T14:00:00Z'),
+      notes: 'Left early',
+    });
+  });
+
+  it('applies 1,000 update rows in under 20 s', async () => {
+    const day = (i: number) =>
+      new Date(Date.UTC(2029, 0, 1) + Math.floor(i / 10) * 86_400_000).toISOString().slice(0, 10);
+    const hour = (i: number) => 6 + (i % 10);
+    await ctx.prisma.shift.createMany({
+      data: Array.from({ length: 1000 }, (_, i) => ({
+        organizationId: orgId,
+        externalId: `UPD-${String(i).padStart(4, '0')}`,
+        // Berlin is UTC+1 in winter: hour(i):00 local is hour(i) - 1 UTC.
+        startAt: new Date(`${day(i)}T${String(hour(i) - 1).padStart(2, '0')}:00:00Z`),
+        endAt: new Date(`${day(i)}T${String(hour(i) - 1).padStart(2, '0')}:30:00Z`),
+      })),
+    });
+    const rows = Array.from({ length: 1000 }, (_, i) => {
+      const h = String(hour(i)).padStart(2, '0');
+      return `UPD-${String(i).padStart(4, '0')},${day(i)},${h}:00,${h}:45,Kitchen,,Hall,`;
+    });
+    const started = Date.now();
+    const res = await apply(csv(...rows));
+    const ms = Date.now() - started;
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toEqual({ create: 0, update: 1000, unchanged: 0 });
+    console.log(`shift import apply: 1000 update rows in ${ms} ms`);
+    expect(ms).toBeLessThan(20_000);
+  }, 60_000);
+
   it('applies 1,000 new rows in under 20 s', async () => {
     const rows = Array.from({ length: 1000 }, (_, i) => {
       const day = new Date(Date.UTC(2028, 0, 1) + Math.floor(i / 10) * 86_400_000)
