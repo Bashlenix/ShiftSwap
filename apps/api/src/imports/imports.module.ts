@@ -1,9 +1,11 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import { MEMBERS_ENV, MembersService } from '../members/members.service';
 import { ShiftsModule } from '../shifts/shifts.module';
+import { ExportsController } from './exports.controller';
 import { ImportsController } from './imports.controller';
 import { MemberImportApplier } from './member-import.applier';
 import { MemberImportPlanner } from './member-import.planner';
+import { ShiftExporter } from './shift-export';
 import { ShiftImportApplier } from './shift-import.applier';
 import { ShiftImportPlanner } from './shift-import.planner';
 
@@ -20,12 +22,13 @@ export class ImportsModule {
       module: ImportsModule,
       // ShiftsService: imports write shifts through the same path as manual edits.
       imports: [ShiftsModule],
-      controllers: [ImportsController],
+      controllers: [ImportsController, ExportsController],
       providers: [
         MemberImportPlanner,
         MemberImportApplier,
         ShiftImportPlanner,
         ShiftImportApplier,
+        ShiftExporter,
         MembersService,
         { provide: MEMBERS_ENV, useValue: env },
       ],

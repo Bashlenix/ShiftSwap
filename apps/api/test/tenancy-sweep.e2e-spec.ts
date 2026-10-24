@@ -582,6 +582,15 @@ describe('tenancy and permission sweep', () => {
       foreign: [],
     },
     {
+      route: 'GET orgs/:orgId/exports/shifts',
+      actor: 'manager',
+      expected: 200,
+      managerOnly: true,
+      // Only the range travels in the request; the orgId swap is the cross-tenant variant.
+      setup: async () => ({ params: base(), query: '?from=2030-01-01&to=2030-01-07' }),
+      foreign: [],
+    },
+    {
       route: 'POST orgs/:orgId/notifications/read',
       actor: 'employee',
       expected: 204,
