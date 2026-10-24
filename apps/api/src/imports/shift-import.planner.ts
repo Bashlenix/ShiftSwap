@@ -57,6 +57,9 @@ const DAY_MS = 24 * 3600_000;
 type Parsed = {
   line: number;
   externalId: string;
+  date: string;
+  start: string;
+  end: string;
   range: { startAt: Date; endAt: Date } | null;
   skillNames: string[];
   assignee: string;
@@ -156,6 +159,9 @@ export class ShiftImportPlanner {
       parsed.push({
         line,
         externalId,
+        date,
+        start,
+        end,
         range,
         skillNames,
         assignee: cell('assignee_external_id'),
@@ -246,6 +252,11 @@ export class ShiftImportPlanner {
         : plain(p.externalId)
           ? shiftByExt.get(p.externalId)
           : undefined;
+      if (target && !target.deletedAt && p.range) {
+        // An update keeps an ambiguous fall-back wall time at the stored offset.
+        const kept = localRangeToInstants(p.date, p.start, p.end, org.timezone, target);
+        if (!('error' in kept)) p.range = kept;
+      }
       if (ref && !target) {
         err(line, 'external_id', 'INVALID_FORMAT', 'No shift of this organization has this id.');
       }

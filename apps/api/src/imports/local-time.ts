@@ -23,23 +23,45 @@ export function isLocalTime(time: string): boolean {
  * there (spring-forward gap). luxon moves such times forward, so the built time's hour and minute
  * differ from the input. An ambiguous fall-back time takes luxon's earlier (summer-time) offset.
  */
-export function localInstant(date: string, time: string, tz: string): DateTime | null {
+export function localInstant(
+  date: string,
+  time: string,
+  tz: string,
+  prefer?: Date,
+): DateTime | null {
   const [year, month, day] = date.split('-').map(Number);
   const [hour, minute] = time.split(':').map(Number);
   const dt = DateTime.fromObject({ year, month, day, hour, minute }, { zone: tz });
-  return dt.isValid && dt.hour === hour && dt.minute === minute ? dt : null;
+  if (!dt.isValid || dt.hour !== hour || dt.minute !== minute) return null;
+  if (prefer) {
+    // An ambiguous wall time (fall-back hour) exists at two offsets: keep the stored instant
+    // when it shows this wall time, so a re-import does not move the shift by an hour.
+    const p = DateTime.fromJSDate(prefer, { zone: tz });
+    if (
+      p.year === year &&
+      p.month === month &&
+      p.day === day &&
+      p.hour === hour &&
+      p.minute === minute
+    ) {
+      return p;
+    }
+  }
+  return dt;
 }
 
 /**
  * Converts an org-local CSV row (`date` YYYY-MM-DD, `start`/`end` HH:mm) to UTC instants.
  * `end <= start` ends on the next day. A wall-clock time that does not exist in `tz` gives
- * INVALID_TIME; more than 16 h gives SHIFT_TOO_LONG.
+ * INVALID_TIME; more than 16 h gives SHIFT_TOO_LONG. `prefer` (the stored instants of the shift
+ * being updated) resolves an ambiguous fall-back wall time to the stored instant.
  */
 export function localRangeToInstants(
   date: string,
   start: string,
   end: string,
   tz: string,
+  prefer?: { startAt: Date; endAt: Date },
 ): { startAt: Date; endAt: Date } | { error: LocalRangeError } {
   if (!isLocalDate(date) || !isLocalTime(start) || !isLocalTime(end)) {
     return { error: 'INVALID_FORMAT' };
@@ -48,8 +70,8 @@ export function localRangeToInstants(
   const endDate = overnight
     ? DateTime.fromISO(date, { zone: 'UTC' }).plus({ days: 1 }).toISODate()!
     : date;
-  const startAt = localInstant(date, start, tz);
-  const endAt = localInstant(endDate, end, tz);
+  const startAt = localInstant(date, start, tz, prefer?.startAt);
+  const endAt = localInstant(endDate, end, tz, prefer?.endAt);
   if (!startAt || !endAt) return { error: 'INVALID_TIME' };
   const ms = endAt.toMillis() - startAt.toMillis();
   if (ms <= 0) return { error: 'INVALID_TIME' }; // defensive: end must be after start

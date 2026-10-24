@@ -73,4 +73,38 @@ describe('localRangeToInstants (org-local CSV times)', () => {
       error: 'SHIFT_TOO_LONG',
     });
   });
+
+  describe('ambiguous fall-back hour (preferred instants)', () => {
+    // Europe/Berlin 2026-10-25: 02:30 happens at 00:30Z (+02:00) and at 01:30Z (+01:00).
+    const second = {
+      startAt: new Date('2026-10-25T01:30:00Z'),
+      endAt: new Date('2026-10-25T05:00:00Z'),
+    };
+
+    it('takes the earlier offset without a preference', () => {
+      expect(localRangeToInstants('2026-10-25', '02:30', '06:00', TZ)).toEqual({
+        startAt: new Date('2026-10-25T00:30:00Z'),
+        endAt: new Date('2026-10-25T05:00:00Z'),
+      });
+    });
+
+    it('keeps the stored instant when it has the same wall time', () => {
+      expect(localRangeToInstants('2026-10-25', '02:30', '06:00', TZ, second)).toEqual(second);
+    });
+
+    it('ignores a preference with a different wall time', () => {
+      expect(localRangeToInstants('2026-10-25', '03:00', '06:00', TZ, second)).toEqual({
+        startAt: new Date('2026-10-25T02:00:00Z'),
+        endAt: new Date('2026-10-25T05:00:00Z'),
+      });
+    });
+
+    it('keeps a second-hour end too', () => {
+      const pref = {
+        startAt: new Date('2026-10-24T20:00:00Z'),
+        endAt: new Date('2026-10-25T01:30:00Z'),
+      };
+      expect(localRangeToInstants('2026-10-24', '22:00', '02:30', TZ, pref)).toEqual(pref);
+    });
+  });
 });
