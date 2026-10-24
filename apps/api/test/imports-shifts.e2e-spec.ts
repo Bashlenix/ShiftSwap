@@ -287,6 +287,64 @@ describe('shift CSV import: dry run (SDD §22)', () => {
     expect(res.body.counts).toEqual({ create: 1, update: 0, unchanged: 0 });
   });
 
+  it('keeps a deactivated holder on a past shift, like a manual edit', async () => {
+    const dora = await ctx.prisma.membership.findFirstOrThrow({
+      where: { organizationId: orgId, externalId: 'D-1' },
+    });
+    // 2026-01-05 08:00–16:00 Berlin: in the past, held by Dora (now deactivated).
+    await ctx.prisma.shift.create({
+      data: {
+        organizationId: orgId,
+        externalId: 'PD-1',
+        assignedMembershipId: dora.id,
+        startAt: new Date('2026-01-05T07:00:00Z'),
+        endAt: new Date('2026-01-05T15:00:00Z'),
+      },
+    });
+    await ctx.prisma.shift.create({
+      data: {
+        organizationId: orgId,
+        externalId: 'PD-2',
+        assignedMembershipId: dora.id,
+        startAt: new Date('2026-01-06T07:00:00Z'),
+        endAt: new Date('2026-01-06T15:00:00Z'),
+      },
+    });
+    await ctx.prisma.shift.create({
+      data: {
+        organizationId: orgId,
+        externalId: 'PD-3',
+        assignedMembershipId: annaId,
+        startAt: new Date('2026-01-07T07:00:00Z'),
+        endAt: new Date('2026-01-07T15:00:00Z'),
+      },
+    });
+    const same = await post(
+      manager.cookie,
+      csv(
+        'PD-1,2026-01-05,08:00,16:00,,D-1,,', // 2 export-style row: unchanged
+        'PD-2,2026-01-06,08:00,15:00,,D-1,,Left early', // 3 same holder, edited: update
+      ),
+    );
+    expect(same.body).toMatchObject({
+      counts: { create: 0, update: 1, unchanged: 1 },
+      errors: [],
+    });
+    const changed = await post(
+      manager.cookie,
+      csv(
+        'PD-1,2027-01-05,08:00,16:00,,D-1,,', // 2 moved into the future
+        'PD-3,2026-01-07,08:00,16:00,,D-1,,', // 3 past, but the holder changes
+        ',2026-01-08,08:00,16:00,,D-1,,', // 4 new shift
+      ),
+    );
+    expect(changed.body.errors).toEqual([
+      err(2, 'assignee_external_id', 'ASSIGNEE_DEACTIVATED'),
+      err(3, 'assignee_external_id', 'ASSIGNEE_DEACTIVATED'),
+      err(4, 'assignee_external_id', 'ASSIGNEE_DEACTIVATED'),
+    ]);
+  });
+
   it('accepts exactly 16 h and an overnight shift across the DST changes', async () => {
     const res = await post(
       manager.cookie,

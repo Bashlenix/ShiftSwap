@@ -17,7 +17,7 @@ export interface ShiftData {
   endAt: Date;
   /** Unique skill ids of this org, in file order. */
   skillIds: string[];
-  /** null = unassigned. */
+  /** null = unassigned. DEACTIVATED only when it keeps holding a shift that started already. */
   assignedMembershipId: string | null;
   /** null for an empty cell. */
   location: string | null;
@@ -236,6 +236,7 @@ export class ShiftImportPlanner {
       assigneeId: string | null;
     };
     const resolved: Resolved[] = [];
+    const now = new Date();
     const seenKeys = new Set<string>();
     for (const p of parsed) {
       const { line } = p;
@@ -280,7 +281,12 @@ export class ShiftImportPlanner {
             'UNKNOWN_ASSIGNEE',
             'No member of this organization has this id.',
           );
-        } else if (member.status === 'DEACTIVATED') {
+        } else if (
+          member.status === 'DEACTIVATED' &&
+          // As in a manual edit: a past or in-progress shift keeps its (deactivated) holder;
+          // a new holder, or a shift that (now) starts in the future, needs an active one.
+          (member.id !== target?.assignedMembershipId || !p.range || p.range.startAt > now)
+        ) {
           err(line, 'assignee_external_id', 'ASSIGNEE_DEACTIVATED', 'This person was deactivated.');
         } else {
           assigneeId = member.id;
