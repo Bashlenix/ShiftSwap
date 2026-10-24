@@ -4,7 +4,12 @@ import { AuditService } from '../audit/audit.service';
 import { withAfterCommit } from '../common/after-commit';
 import { DomainError } from '../common/domain-error';
 import { lockMembersAndAdmins, lockOpenInvitesOf } from '../members/admin-locks';
-import { lockEmail, MembersService, type AfterCommit } from '../members/members.service';
+import {
+  lockEmail,
+  MembersService,
+  type AfterCommit,
+  type ImportMarks,
+} from '../members/members.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { shareLockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
@@ -67,8 +72,8 @@ export class MemberImportApplier {
         this.logger.log({ orgId: org.orgId, ...plan.counts }, 'member import applied');
         return { dryRun: false, counts: plan.counts, errors: [], warnings: plan.warnings };
       } catch (e) {
-        // Retry when the data moved between the first plan and the locks (nothing was written).
-        if (!(e instanceof LocksChanged) && !isExternalIdRace(e)) throw e;
+        // Retry when the data moved under us; the rolled-back attempt wrote and sent nothing.
+        if (!(e instanceof LocksChanged) && !isExternalIdRace(e) && !isTxConflict(e)) throw e;
         if (attempt >= MAX_ATTEMPTS) {
           throw new DomainError('VERSION_CONFLICT', 'Members were changed by someone else');
         }
@@ -92,21 +97,49 @@ export class MemberImportApplier {
     }
     if (!covers(locked, needs(plan))) throw new LocksChanged();
 
-    for (const op of plan.ops) {
+    // Mails are collected here and sent by ONE post-commit job that is not awaited, so a large
+    // file's invites never hold the response. A rolled-back attempt never queues that job.
+    const mails: Array<() => Promise<void>> = [];
+    const queue: AfterCommit = (job) => void mails.push(job);
+    const invites = plan.ops.some(
+      (o) => (o.kind === 'create' && o.data.email) || (o.kind === 'update' && o.setEmail),
+    );
+    // One org read per apply instead of one per invite.
+    const orgRow = invites
+      ? await tx.organization.findUniqueOrThrow({
+          where: { id: org.orgId },
+          select: { name: true, timezone: true },
+        })
+      : undefined;
+    const marks = { ...CSV, orgRow };
+
+    for (const op of writeOrder(plan.ops)) {
       if (op.kind === 'create') {
         const { data } = op;
         await this.members.createInTx(
           tx,
-          after,
+          queue,
           org,
           { ...data, appOrigin },
-          { ...CSV, externalId: data.externalId },
+          { ...marks, externalId: data.externalId },
         );
       } else if (op.kind === 'update') {
-        await this.update(tx, after, org, op, appOrigin);
+        await this.update(tx, queue, org, op, appOrigin, marks);
       }
     }
+    if (mails.length > 0) after(async () => void this.sendInBackground(org.orgId, mails));
     return plan;
+  }
+
+  private async sendInBackground(orgId: string, mails: Array<() => Promise<void>>) {
+    for (const send of mails) {
+      try {
+        await send();
+      } catch (err) {
+        // Name only: never the address or the content.
+        this.logger.warn({ orgId, error: err instanceof Error ? err.name : 'unknown' });
+      }
+    }
   }
 
   /** Global lock order; never inverted. Returns what was actually locked. */
@@ -127,6 +160,7 @@ export class MemberImportApplier {
     org: OrgContext,
     op: UpdateOp,
     appOrigin: string | undefined,
+    marks: ImportMarks,
   ): Promise<void> {
     const { data, membershipId, setEmail } = op;
     const updated = await tx.membership.update({
@@ -159,9 +193,21 @@ export class MemberImportApplier {
       },
     });
     if (setEmail) {
-      await this.members.issueInvite(tx, after, org, membershipId, setEmail, appOrigin, CSV);
+      await this.members.issueInvite(tx, after, org, membershipId, setEmail, appOrigin, marks);
     }
   }
+}
+
+/**
+ * Creates sorted by external_id (rows without one last, in file order), then the rest in file
+ * order. Two imports creating the same new ids then insert them in the same order, so they
+ * queue on the unique index instead of deadlocking.
+ */
+function writeOrder(ops: MemberOp[]): MemberOp[] {
+  const key = (o: MemberOp) => (o.kind === 'create' ? o.data.externalId : null);
+  const keyed = ops.filter((o) => key(o) !== null);
+  keyed.sort((a, b) => (key(a)! < key(b)! ? -1 : key(a)! > key(b)! ? 1 : 0));
+  return [...keyed, ...ops.filter((o) => key(o) === null)];
 }
 
 /** The locks a plan's writes need. */
@@ -195,4 +241,13 @@ function isExternalIdRace(e: unknown): boolean {
   if (err?.code !== 'P2002') return false;
   const text = JSON.stringify(err.meta ?? null) + String(err.message ?? '');
   return text.includes('external_id') || text.includes('externalId');
+}
+
+/** Deadlock (40P01) or serialization failure (40001 / Prisma P2034): safe to retry. */
+function isTxConflict(e: unknown): boolean {
+  const err = e as { code?: unknown; meta?: unknown; message?: unknown } | null;
+  if (!err) return false;
+  if (err.code === 'P2034' || err.code === '40P01' || err.code === '40001') return true;
+  const text = JSON.stringify(err.meta ?? null) + String(err.message ?? '');
+  return /40P01|40001|deadlock detected|could not serialize/i.test(text);
 }

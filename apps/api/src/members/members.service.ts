@@ -74,6 +74,8 @@ export interface NewMember {
 export interface ImportMarks {
   source?: 'CSV';
   externalId?: string | null;
+  /** The org's name and time zone, read once per import instead of once per invite. */
+  orgRow?: { name: string; timezone: string };
 }
 
 export const toMemberDto = (m: MemberRow, invitePending: boolean): MemberDto => ({
@@ -343,10 +345,12 @@ export class MembersService {
       entityId: invite.id,
       metadata: { membershipId, ...(extra.source ? { source: extra.source } : {}) },
     });
-    const orgRow = await tx.organization.findUniqueOrThrow({
-      where: { id: org.orgId },
-      select: { name: true, timezone: true },
-    });
+    const orgRow =
+      extra.orgRow ??
+      (await tx.organization.findUniqueOrThrow({
+        where: { id: org.orgId },
+        select: { name: true, timezone: true },
+      }));
     const link = inviteLink(appOrigin, this.env, token);
     const message = buildInviteMail({
       to: email,

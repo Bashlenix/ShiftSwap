@@ -13,6 +13,15 @@ import {
 
 const HEADER = 'external_id,display_name,email,skills,weekly_limit_hours,access_level';
 
+/** Polls until `done()` holds (post-commit mails are sent in the background). */
+async function waitFor(done: () => boolean, timeoutMs = 3000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  while (!done()) {
+    if (Date.now() > until) throw new Error('waitFor timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 describe('member CSV import: dry run (SDD §22)', () => {
   let ctx: TestCtx;
   let app: INestApplication;
@@ -429,6 +438,7 @@ describe('member CSV import: apply (SDD §22)', () => {
     expect(existing.weeklyLimitMin).toBe(600);
     expect(existing.source).toBe('MANUAL');
 
+    await waitFor(() => mail().sent.length > before.mails);
     const sent = mail().sent.slice(before.mails);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe('nora@shiftswap.test');
@@ -503,32 +513,129 @@ describe('member CSV import: apply (SDD §22)', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it('re-plans inside the transaction: a conflict landing after the request-level check is caught', async () => {
+  /**
+   * Runs `fn` right after the `call`-th planner call returns (1 = request level, 2 = first plan
+   * inside the apply transaction, before any lock, 3 = the re-plan under the locks).
+   */
+  const afterPlanCall = (call: number, fn: () => Promise<unknown>) => {
     const planner = app.get(MemberImportPlanner);
     const original = planner.plan.bind(planner);
-    // The first plan (request level) passes; then another manager creates the conflicting
-    // member before the apply transaction takes its locks.
-    jest.spyOn(planner, 'plan').mockImplementationOnce(async (...args) => {
+    let calls = 0;
+    return jest.spyOn(planner, 'plan').mockImplementation(async (...args) => {
       const plan = await original(...args);
-      await ctx.prisma.membership.create({
-        data: {
-          organizationId: orgId,
-          displayName: 'Sam Sneaky',
-          email: 'late-race@shiftswap.test',
-          accessLevel: 'EMPLOYEE',
-        },
-      });
+      if (++calls === call) await fn();
       return plan;
     });
-    const before = await snapshot();
-    const res = await apply(manager.cookie, csv('R-2,Sam Late,late-race@shiftswap.test,,,'));
-    expect(res.status).toBe(422);
-    expect(res.body.error.code).toBe('IMPORT_INVALID');
-    expect(res.body.error.details.rows).toEqual([
-      { row: 2, column: 'email', code: 'EMAIL_TAKEN', message: expect.any(String) },
-    ]);
-    expect(await snapshot()).toEqual({ ...before, members: before.members + 1 });
+  };
+  const outsideMember = (data: { displayName: string; email?: string; externalId?: string }) =>
+    ctx.prisma.membership.create({
+      data: { organizationId: orgId, accessLevel: 'EMPLOYEE', ...data },
+    });
+
+  it('re-plans after taking its locks: a conflict landing before the locks gives EMAIL_TAKEN', async () => {
+    const spy = afterPlanCall(2, () =>
+      outsideMember({ displayName: 'Sam Sneaky', email: 'late-race@shiftswap.test' }),
+    );
+    try {
+      const before = await snapshot();
+      const res = await apply(manager.cookie, csv('R-2,Sam Late,late-race@shiftswap.test,,,'));
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('IMPORT_INVALID');
+      expect(res.body.error.details.rows).toEqual([
+        { row: 2, column: 'email', code: 'EMAIL_TAKEN', message: expect.any(String) },
+      ]);
+      expect(await snapshot()).toEqual({ ...before, members: before.members + 1 });
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+    }
   });
+
+  it('retries when the re-plan needs a lock it did not take (create became an update)', async () => {
+    const spy = afterPlanCall(2, () =>
+      outsideMember({ displayName: 'Lock Old', externalId: 'LC-1' }),
+    );
+    try {
+      const res = await apply(manager.cookie, csv('LC-1,Lock New,,Bar,,'));
+      expect(res.status).toBe(200);
+      expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+      // Request plan + (plan, re-plan) of the failed attempt + (plan, re-plan) of the retry.
+      expect(spy).toHaveBeenCalledTimes(5);
+      const lc = await ctx.prisma.membership.findMany({
+        where: { organizationId: orgId, externalId: 'LC-1' },
+        include: { skills: true },
+      });
+      expect(lc).toHaveLength(1);
+      expect(lc[0]).toMatchObject({ displayName: 'Lock New', source: 'MANUAL' });
+      expect(lc[0].skills.map((x) => x.skillId)).toEqual([barId]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('retries when another writer inserts the same new external_id after the re-plan', async () => {
+    const spy = afterPlanCall(3, () =>
+      outsideMember({ displayName: 'Dup Old', externalId: 'PK-1' }),
+    );
+    try {
+      const res = await apply(manager.cookie, csv('PK-1,Dup New,,,,'));
+      expect(res.status).toBe(200);
+      expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+      expect(spy).toHaveBeenCalledTimes(5);
+      const pk = await ctx.prisma.membership.findMany({
+        where: { organizationId: orgId, externalId: 'PK-1' },
+      });
+      expect(pk).toHaveLength(1);
+      expect(pk[0].displayName).toBe('Dup New');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('two imports creating the same members in crossed order never fail with 500', async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `X-${String(i).padStart(3, '0')}`);
+    const rows = ids.map((id) => `${id},Crossed ${id},,,,`);
+    const [a, b] = await Promise.all([
+      apply(manager.cookie, csv(...rows)),
+      apply(manager.cookie, csv(...[...rows].reverse())),
+    ]);
+    for (const res of [a, b]) expect([200, 409, 422]).toContain(res.status);
+    expect([a.status, b.status]).toContain(200);
+    expect(
+      await ctx.prisma.membership.count({
+        where: { organizationId: orgId, externalId: { in: ids } },
+      }),
+    ).toBe(ids.length);
+  }, 30_000);
+
+  it('does not hold the response for the invite mails, and sends them after commit', async () => {
+    const service = mail();
+    const original = service.send.bind(service);
+    const spy = jest.spyOn(service, 'send').mockImplementation(async (msg) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      return original(msg);
+    });
+    try {
+      const before = service.sent.length;
+      const started = Date.now();
+      const res = await apply(
+        manager.cookie,
+        csv('S-1,Slow One,slow-1@shiftswap.test,,,', 'S-2,Slow Two,slow-2@shiftswap.test,,,'),
+      );
+      expect(res.status).toBe(200);
+      expect(Date.now() - started).toBeLessThan(1500);
+      expect(service.sent.length).toBe(before);
+      await waitFor(() => service.sent.length === before + 2, 6000);
+      expect(
+        service.sent
+          .slice(before)
+          .map((m) => m.to)
+          .sort(),
+      ).toEqual(['slow-1@shiftswap.test', 'slow-2@shiftswap.test']);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 15_000);
 
   it('setting an email on a placeholder issues an invite', async () => {
     const before = await snapshot();
@@ -538,6 +645,7 @@ describe('member CSV import: apply (SDD §22)', () => {
     const pia = await byExt('P-1');
     expect(pia.email).toBe('pia@shiftswap.test');
     expect(pia.invites).toHaveLength(1);
+    await waitFor(() => mail().sent.length > before.mails);
     const sent = mail().sent.slice(before.mails);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe('pia@shiftswap.test');
@@ -589,6 +697,7 @@ describe('member CSV import: apply (SDD §22)', () => {
         .set('x-app-origin', origin)
         .send(csv('O-1,Otto Origin,otto@shiftswap.test,,,'));
       expect(res.status).toBe(200);
+      await waitFor(() => csMail.sent.length > before);
       const sent = csMail.sent.slice(before);
       expect(sent).toHaveLength(1);
       expect(sent[0].text).toContain(`${origin}/invites/`);
@@ -596,4 +705,45 @@ describe('member CSV import: apply (SDD §22)', () => {
       await csApp.close();
     }
   });
+});
+
+describe('member CSV import: large file', () => {
+  let ctx: TestCtx;
+  let app: INestApplication;
+  let orgId: string;
+  let manager: { membershipId: string; cookie?: string };
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    app = ctx.app;
+    ({ orgId } = await makeOrg(ctx.prisma));
+    manager = await makeMember(ctx, orgId, { accessLevel: 'MANAGER', skillNames: ['Kitchen'] });
+  });
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('applies 5,000 rows (a third with emails) within 30 s', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) =>
+      i % 3 === 0
+        ? `BIG-${i},Big Person ${i},big-${i}@shiftswap.test,Kitchen,20,`
+        : `BIG-${i},Big Person ${i},,,,`,
+    );
+    const mailService = app.get(MailService);
+    const mailsBefore = mailService.sent.length;
+    const started = Date.now();
+    const res = await api(app, manager.cookie)
+      .post(`/api/v1/orgs/${orgId}/imports/members?dryRun=false`)
+      .set('Content-Type', 'text/csv')
+      .set('X-Forwarded-For', '10.4.0.1')
+      .send([HEADER, ...rows].join('\n') + '\n');
+    const elapsed = Date.now() - started;
+    // Measured time for the report.
+    console.log(`5,000-row apply took ${elapsed} ms`);
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toEqual({ create: 5000, update: 0, unchanged: 0 });
+    expect(elapsed).toBeLessThan(30_000);
+    expect(await ctx.prisma.invite.count({ where: { organizationId: orgId } })).toBe(1667);
+    await waitFor(() => mailService.sent.length >= mailsBefore + 1667, 60_000);
+  }, 120_000);
 });
