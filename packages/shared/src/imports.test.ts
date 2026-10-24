@@ -39,6 +39,7 @@ describe('import contract', () => {
     expect(IMPORT_FILE_CODES).toEqual([
       'MISSING_COLUMN',
       'UNKNOWN_COLUMN',
+      'DUPLICATE_COLUMN',
       'NO_HEADER',
       'TOO_MANY_ROWS',
       'FILE_TOO_LARGE',

@@ -71,6 +71,11 @@ export function readCsv(text: string, columns: readonly string[]): CsvReadResult
       errors.push(fileError('UNKNOWN_COLUMN', `Unknown column "${h}".`, h));
     }
   }
+  header.forEach((h, i) => {
+    if (header.indexOf(h) === i && header.lastIndexOf(h) !== i) {
+      errors.push(fileError('DUPLICATE_COLUMN', `Duplicate column "${h}".`, h));
+    }
+  });
   if (errors.length > 0) return { rows: [], listSeparator, errors };
   if (data.length > IMPORT_MAX_ROWS) {
     return {

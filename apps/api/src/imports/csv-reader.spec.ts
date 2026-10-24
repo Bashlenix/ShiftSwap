@@ -31,6 +31,14 @@ describe('readCsv', () => {
     ]);
   });
 
+  it('rejects duplicate header columns', () => {
+    const r = readCsv('external_id,display_name,email,EMAIL\nA,B,C,D\n', COLS);
+    expect(r.rows).toEqual([]);
+    expect(r.errors).toEqual([
+      expect.objectContaining({ row: 0, column: 'email', code: 'DUPLICATE_COLUMN' }),
+    ]);
+  });
+
   it('reports NO_HEADER for an empty file', () => {
     expect(readCsv('', COLS).errors).toEqual([
       expect.objectContaining({ row: 0, column: null, code: 'NO_HEADER' }),
