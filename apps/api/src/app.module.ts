@@ -54,7 +54,7 @@ export class AppModule {
         SkillsModule,
         MembersModule.register(env),
         InvitesModule,
-        ImportsModule,
+        ImportsModule.register(env),
         ShiftsModule,
         AvailabilityModule,
         OffersModule,

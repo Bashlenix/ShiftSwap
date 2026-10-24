@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { MEMBER_CSV_COLUMNS, type ImportResultDto, type ImportRowError } from '@shiftswap/shared';
 import { SessionGuard } from '../auth/session.guard';
@@ -10,6 +10,7 @@ import { Org, type OrgContext } from '../tenancy/org-context.decorator';
 import { OrgGuard } from '../tenancy/org.guard';
 import { readCsv } from './csv-reader';
 import { IMPORT_BODY_TOO_LARGE, type ImportUploadRequest } from './import-body';
+import { MemberImportApplier } from './member-import.applier';
 import { MemberImportPlanner } from './member-import.planner';
 
 /** `dryRun` is exactly `true` or `false`; absent means a dry run. */
@@ -51,6 +52,7 @@ export class ImportsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly members: MemberImportPlanner,
+    private readonly memberApplier: MemberImportApplier,
   ) {}
 
   @Post('members')
@@ -60,17 +62,18 @@ export class ImportsController {
     @Req() req: ImportUploadRequest,
     @Body() body: unknown,
     @Query('dryRun') dryRunParam?: unknown,
+    @Headers('x-app-origin') appOrigin?: string,
   ): Promise<ImportResultDto> {
     const dryRun = parseDryRun(dryRunParam);
     const csv = readCsv(csvBody(req, body), MEMBER_CSV_COLUMNS);
     const plan = await this.members.plan(this.prisma, org, csv.rows, csv.listSeparator);
     const errors = byRow([...csv.errors, ...plan.errors]);
     if (!dryRun) {
-      // Apply (one locked transaction, re-planned under the locks) lands with Task 3.
       if (errors.length > 0) {
         throw new DomainError('IMPORT_INVALID', 'The file cannot be imported', { rows: errors });
       }
-      throw new DomainError('VALIDATION_FAILED', 'Applying an import is not available yet');
+      // One locked transaction that re-plans under its locks; `inviteLink` vets the origin.
+      return this.memberApplier.apply(org, csv.rows, csv.listSeparator, appOrigin);
     }
     return { dryRun: true, counts: plan.counts, errors, warnings: plan.warnings };
   }

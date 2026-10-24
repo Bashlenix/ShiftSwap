@@ -58,4 +58,10 @@ describe('withAfterCommit', () => {
     expect(result).toBe('ok');
     expect(second).toHaveBeenCalled();
   });
+
+  it('passes transaction options (e.g. a timeout) to $transaction', async () => {
+    const $transaction = jest.fn(async (fn: Fn) => fn({}));
+    await withAfterCommit({ $transaction } as never, async () => 1, { timeout: 60_000 });
+    expect($transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 60_000 });
+  });
 });
