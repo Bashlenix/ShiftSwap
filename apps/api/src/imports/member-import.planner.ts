@@ -332,12 +332,13 @@ export class MemberImportPlanner {
       }
       const level = p.accessLevel ?? target.accessLevel;
       if (level !== target.accessLevel) {
-        if ((level === 'ADMIN' || target.accessLevel === 'ADMIN') && org.accessLevel !== 'ADMIN') {
+        // Any access-level change needs an ADMIN actor (SDD §5, same as PATCH members).
+        if (org.accessLevel !== 'ADMIN') {
           err(
             line,
             'access_level',
             'ACCESS_LEVEL_FORBIDDEN',
-            'Only an admin can change an admin access level.',
+            'Only an admin can change access levels.',
           );
         } else if (target.accessLevel === 'ADMIN') {
           // Demotion: the member is an active admin (status checked above).

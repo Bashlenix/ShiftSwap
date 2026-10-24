@@ -179,6 +179,18 @@ describe('member CSV import: dry run (SDD §22)', () => {
       'EMAIL_CHANGE_NOT_ALLOWED',
     ],
     ['updating a deactivated member', () => 'GONE-1,Gone Person,,,,', null, 'MEMBER_DEACTIVATED'],
+    [
+      'a MANAGER promoting EMPLOYEE to MANAGER',
+      () => 'E-1,Existing Person,,Kitchen,20,MANAGER',
+      'access_level',
+      'ACCESS_LEVEL_FORBIDDEN',
+    ],
+    [
+      'a MANAGER demoting MANAGER to EMPLOYEE',
+      () => `shiftswap:${manager.membershipId},Some Manager,,,,EMPLOYEE`,
+      'access_level',
+      'ACCESS_LEVEL_FORBIDDEN',
+    ],
   ];
   it.each(ruleCases)('%s gives its row error', async (_name, line, column, code) => {
     const res = await post(manager.cookie, csv(line()));
@@ -235,6 +247,12 @@ describe('member CSV import: dry run (SDD §22)', () => {
     expect(res.body.errors).toEqual([
       { row: 2, column: 'access_level', code: 'LAST_ADMIN', message: expect.any(String) },
     ]);
+  });
+
+  it('lets a MANAGER keep the stored access level (unchanged)', async () => {
+    const res = await post(manager.cookie, csv('E-1,Existing Person,,Kitchen,20,EMPLOYEE'));
+    expect(res.body.errors).toEqual([]);
+    expect(res.body.counts).toEqual({ create: 0, update: 0, unchanged: 1 });
   });
 
   it('matches shiftswap:<id> to the member', async () => {
