@@ -1,15 +1,19 @@
 import { Logger, type INestApplication } from '@nestjs/common';
 import {
   EMAIL_NOTIFICATION_TYPES,
+  formatShiftTime,
   notificationText,
+  type NotificationNames,
   type NotificationPayload,
   type NotificationType,
 } from '@shiftswap/shared';
 import { DateTime } from 'luxon';
+import { AccountService } from '../src/account/account.service';
 import { MailService } from '../src/mail/mail.service';
 import { AppOriginRegistry } from '../src/notifications/app-origin';
 import * as notificationMail from '../src/notifications/notification-mail';
 import { NotificationMailer } from '../src/notifications/notification-mailer';
+import * as notificationNames from '../src/notifications/notification-names';
 import request from 'supertest';
 import { createApp } from '../src/app.factory';
 import { OffersService } from '../src/offers/offers.service';
@@ -53,9 +57,30 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
   const url = (p = '') => `/api/v1/orgs/${orgId}/offers${p}`;
   const emailOf = async (m: Member) =>
     (await ctx.prisma.user.findUniqueOrThrow({ where: { id: m.userId! } })).email;
-  const subjectOf = (type: NotificationType, payload: NotificationPayload) =>
-    `${orgName}: ${notificationText({ type, payload }, TZ).replace(/\.$/, '')}`;
-  const pending = () => ctx.prisma.notification.findMany({ where: { emailDispatchedAt: null } });
+  /** Names looked up directly (not via resolveNames), scoped to this org. */
+  const namesOf = async (payload: NotificationPayload): Promise<NotificationNames> => {
+    const names: NotificationNames = {};
+    for (const [key, field] of [
+      ['actor', 'actorMembershipId'],
+      ['owner', 'ownerMembershipId'],
+      ['selected', 'selectedMembershipId'],
+      ['subject', 'subjectMembershipId'],
+    ] as const) {
+      const id = payload[field];
+      if (!id) continue;
+      const m = await ctx.prisma.membership.findFirst({ where: { id, organizationId: orgId } });
+      if (m) names[key] = m.displayName;
+    }
+    return names;
+  };
+  const subjectOf = async (type: NotificationType, payload: NotificationPayload) =>
+    `${orgName}: ${notificationText({ type, payload, names: await namesOf(payload) }, TZ).replace(/\.$/, '')}`;
+  /** Rows the claim can take: an undispatched MEMBER_DEACTIVATED row (other spec files may write
+   * one directly) is never claimed, so counting it would make `drain` loop forever. */
+  const pending = () =>
+    ctx.prisma.notification.findMany({
+      where: { emailDispatchedAt: null, type: { not: 'MEMBER_DEACTIVATED' } },
+    });
 
   /** Empties the outbox (rows left by other spec files) and the captured mails. */
   const drain = async () => {
@@ -131,7 +156,7 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
     expect(approved).toHaveLength(3);
     for (const m of [e1, owner, e2]) {
       const row = approved.find((r) => r.recipientMembershipId === m.membershipId)!;
-      const subject = subjectOf('OFFER_APPROVED', row.payload as NotificationPayload);
+      const subject = await subjectOf('OFFER_APPROVED', row.payload as NotificationPayload);
       const to = await emailOf(m);
       expect(mail.sent.filter((s) => s.to === to && s.subject === subject)).toHaveLength(1);
     }
@@ -153,7 +178,7 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
     expect(rows.every((r) => r.emailDispatchedAt !== null)).toBe(true);
 
     await mailer.dispatchPending();
-    const subject = subjectOf('MEMBER_DEACTIVATED', {});
+    const subject = await subjectOf('MEMBER_DEACTIVATED', {});
     expect(mail.sent.filter((s) => s.subject === subject)).toEqual([]);
   });
 
@@ -301,13 +326,92 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
         where: { id: row.recipientMembershipId },
         include: { user: true },
       });
-      const subject = subjectOf('OFFER_EXPIRED', row.payload as NotificationPayload);
+      const subject = await subjectOf('OFFER_EXPIRED', row.payload as NotificationPayload);
       expect(mail.sent).toContainEqual(
         expect.objectContaining({ to: recipient.user!.email, subject }),
       );
       expect(mail.sent.find((s) => s.subject === subject)?.text).toContain(`/orgs/${orgId}/`);
     }
   });
+  describe('named copy (names resolved at send time)', () => {
+    /** A give-away by a fresh owner, accepted by a fresh "Lukas Named"; returns both + time. */
+    const acceptedGiveAway = async () => {
+      const seller = await makeMember(ctx, orgId, {
+        accessLevel: 'EMPLOYEE',
+        name: 'Olga Owner',
+        skillNames: ['Bar'],
+      });
+      const taker = await makeMember(ctx, orgId, {
+        accessLevel: 'EMPLOYEE',
+        name: 'Lukas Named',
+        skillNames: ['Bar'],
+      });
+      const shiftId = await makeShift(seller.membershipId);
+      const shift = await ctx.prisma.shift.findUniqueOrThrow({ where: { id: shiftId } });
+      const res = await api(app, seller.cookie).post(url()).send({ shiftId, kind: 'GIVE_AWAY' });
+      expect(res.status).toBe(201);
+      const acc = await api(app, taker.cookie).post(url(`/${res.body.id}/acceptances`));
+      expect(acc.status).toBe(201);
+      const time = formatShiftTime(shift.startAt.toISOString(), shift.endAt.toISOString(), TZ);
+      return { seller, taker, time };
+    };
+    const retire = (...ms: Member[]) =>
+      ctx.prisma.membership.updateMany({
+        where: { id: { in: ms.map((m) => m.membershipId) } },
+        data: { status: 'DEACTIVATED' },
+      });
+
+    it('the subject and heading name the person who acted', async () => {
+      const { seller, taker, time } = await acceptedGiveAway();
+      await mailer.dispatchPending();
+      const to = await emailOf(seller);
+      const sent = mail.sent.filter((s) => s.to === to);
+      expect(sent.map((s) => s.subject)).toContain(
+        `${orgName}: Lukas Named accepted your offer for ${time}`,
+      );
+      const one = sent.find((s) => s.subject.includes('Lukas Named accepted'))!;
+      expect(one.html).toMatch(
+        new RegExp(`<h1[^>]*>Lukas Named accepted your offer for ${time}\\.</h1>`),
+      );
+      expect(one.html).toContain('>Open ShiftSwap</a>');
+      expect(one.text).toContain(`Lukas Named accepted your offer for ${time}.`);
+      expect(one.text).toContain(`Open ShiftSwap: `);
+      await retire(seller, taker);
+    });
+
+    it('a failed name lookup still sends the claimed batch, with the generic copy', async () => {
+      const { seller, taker, time } = await acceptedGiveAway();
+      const lookup = jest
+        .spyOn(notificationNames, 'resolveNames')
+        .mockRejectedValue(new Error('db down'));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        const rows = await pending();
+        expect(await mailer.dispatchPending()).toBe(rows.length);
+        const to = await emailOf(seller);
+        expect(mail.sent.filter((s) => s.to === to).map((s) => s.subject)).toContain(
+          `${orgName}: Someone accepted your offer for ${time}`,
+        );
+        expect(warn).toHaveBeenCalledWith({ orgId });
+      } finally {
+        lookup.mockRestore();
+        warn.mockRestore();
+      }
+      await retire(seller, taker);
+    });
+
+    it('an actor who deleted their account before the send shows as "Deleted user"', async () => {
+      const { seller, taker, time } = await acceptedGiveAway();
+      await app.get(AccountService).deleteAccount(taker.userId!);
+      await mailer.dispatchPending();
+      const to = await emailOf(seller);
+      const subjects = mail.sent.filter((s) => s.to === to).map((s) => s.subject);
+      expect(subjects).toContain(`${orgName}: Deleted user accepted your offer for ${time}`);
+      expect(subjects.join('\n')).not.toContain('Lukas Named');
+      await retire(seller);
+    });
+  });
+
   it('outside NODE_ENV=test a successful write dispatches, linking to the x-app-origin', async () => {
     const live = await createApp({ env: { ...process.env, NODE_ENV: 'development' } });
     await live.init();

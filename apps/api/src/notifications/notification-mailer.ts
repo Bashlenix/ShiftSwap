@@ -4,6 +4,7 @@ import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppOriginRegistry } from './app-origin';
 import { buildNotificationMail } from './notification-mail';
+import { namesFor, resolveNames } from './notification-names';
 
 /**
  * Sends the emails for committed notification rows (the `notifications` table is the outbox).
@@ -36,6 +37,26 @@ export class NotificationMailer {
       },
     });
 
+    // Names are read at send time (current displayName; "Deleted user" after deletion), with one
+    // org-scoped query per organisation in the batch.
+    const byOrg = new Map<string, NotificationPayload[]>();
+    for (const row of rows) {
+      const list = byOrg.get(row.organizationId) ?? [];
+      list.push(row.payload as NotificationPayload);
+      byOrg.set(row.organizationId, list);
+    }
+    const names = new Map<string, Map<string, string>>();
+    for (const [orgId, payloads] of byOrg) {
+      try {
+        names.set(orgId, await resolveNames(this.prisma, orgId, payloads));
+      } catch {
+        // The rows are already claimed (at most once): send them with the generic copy rather
+        // than lose them. IDs only in the log.
+        this.logger.warn({ orgId });
+        names.set(orgId, new Map());
+      }
+    }
+
     const baseUrl = this.origins.baseUrl();
     let sent = 0;
     for (const row of rows) {
@@ -53,6 +74,7 @@ export class NotificationMailer {
             baseUrl,
             type: row.type,
             payload: row.payload as NotificationPayload,
+            names: namesFor(row.payload as NotificationPayload, names.get(row.organizationId)!),
             recipientMembershipId: row.recipientMembershipId,
           }),
         );
