@@ -59,5 +59,8 @@ test('Case B: the last admin of an organisation cannot delete the account', asyn
 
   const dialog = await openDeleteDialog(page);
   await dialog.getByRole('button', { name: 'Delete my account' }).click();
-  await expect(dialog.getByRole('alert')).toContainText(`You are the last admin of ${orgName}.`);
+  // The message sits in a polite live region (no nested role="alert").
+  await expect(dialog.locator('[aria-live="polite"]')).toContainText(
+    `You are the last admin of ${orgName}.`,
+  );
 });
