@@ -305,7 +305,8 @@ Copy and roles stay byte-identical, apart from the new text below.
   - After Tom approves Lukas, Lukas's email subject must equal `Café Lindenhof: Tom Becker approved you for Anna Schmidt's shift {time}` (match the prefix up to "shift").
   - The mail's HTML contains the "Open ShiftSwap" CTA.
 - Create: `e2e/tests/notifications.spec.ts` (`chromium` project).
-  - Anna sees `Lukas Wolf accepted your offer for …` (seeded ACCEPTANCE_RECEIVED rows need actor and owner IDs; see Task 1 seed note), clicks "Mark as read" on it, and the badge drops by one.
+  - Tom (manager) sees `Lukas Wolf accepted Anna Schmidt's offer for …`. That is one of his two seeded ACCEPTANCE_RECEIVED rows, so those rows need actor and owner IDs; see the seed note below.
+  - Tom clicks "Mark as read" on it, and the badge drops by one.
   - Run axe.
 - Seed: `apps/api/src/seed/seed-demo.ts` writes `actorMembershipId`/`ownerMembershipId` into the seeded notifications, so the demo shows named copy. Recipients and counts stay the same. Update the seed test.
 - Docs: update `README.md` with one line on named notifications and the per-item button.
