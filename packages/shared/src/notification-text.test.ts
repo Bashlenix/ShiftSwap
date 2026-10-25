@@ -1,53 +1,200 @@
-import type { NotificationDto, NotificationType } from './notifications';
+import type {
+  NotificationDto,
+  NotificationNames,
+  NotificationPayload,
+  NotificationType,
+} from './notifications';
 import { describe, expect, it } from 'vitest';
 import { notificationText } from './notification-text';
 
 const T = 'Sat 24 Oct, 10:00–18:00';
-const n = (type: NotificationType, role?: string): NotificationDto => ({
+const NAMES: Required<NotificationNames> = {
+  actor: 'Lukas Wolf',
+  owner: 'Mia Berg',
+  selected: 'Tom Klein',
+  subject: 'Anna Roth',
+};
+const n = (
+  type: NotificationType,
+  role?: string,
+  names: NotificationNames = {},
+  extra: Partial<NotificationPayload> = {},
+): NotificationDto => ({
   id: 'n1',
   type,
-  names: {},
+  names,
   readAt: null,
   createdAt: '2026-10-20T10:00:00Z',
   payload: {
     shiftStartAt: '2026-10-24T08:00:00Z',
     shiftEndAt: '2026-10-24T16:00:00Z',
     ...(role ? { role: role as never } : {}),
+    ...extra,
   },
 });
-const text = (type: NotificationType, role?: string) =>
-  notificationText(n(type, role), 'Europe/Berlin');
+const text = (
+  type: NotificationType,
+  role?: string,
+  names: NotificationNames = {},
+  extra: Partial<NotificationPayload> = {},
+) => notificationText(n(type, role, names, extra), 'Europe/Berlin');
+
+// [type, role, extra payload, named text, fallback text]
+type Row = [NotificationType, string, Partial<NotificationPayload>, string, string];
+const ROWS: Row[] = [
+  [
+    'OFFER_CREATED',
+    'eligible',
+    { kind: 'GIVE_AWAY' },
+    `Mia Berg is offering their shift ${T}.`,
+    `New shift available: ${T}.`,
+  ],
+  [
+    'OFFER_CREATED',
+    'eligible',
+    { kind: 'OPEN_SHIFT' },
+    `New open shift: ${T}.`,
+    `New open shift: ${T}.`,
+  ],
+  [
+    'OFFER_CREATED',
+    'manager',
+    {},
+    `Mia Berg offered their shift ${T}.`,
+    `A shift was offered: ${T}.`,
+  ],
+  [
+    'ACCEPTANCE_RECEIVED',
+    'owner',
+    {},
+    `Lukas Wolf accepted your offer for ${T}.`,
+    `Someone accepted your offer for ${T}.`,
+  ],
+  [
+    'ACCEPTANCE_RECEIVED',
+    'manager',
+    {},
+    `Lukas Wolf accepted Mia Berg's offer for ${T}.`,
+    `Someone accepted the offer for ${T}.`,
+  ],
+  [
+    'OFFER_APPROVED',
+    'selected',
+    {},
+    `Lukas Wolf approved you for Mia Berg's shift ${T}.`,
+    `You got the shift ${T}.`,
+  ],
+  [
+    'OFFER_APPROVED',
+    'owner',
+    {},
+    `Lukas Wolf approved Tom Klein to take your shift ${T}.`,
+    `Your offer for ${T} was approved.`,
+  ],
+  [
+    'OFFER_APPROVED',
+    'notSelected',
+    {},
+    `Mia Berg's shift ${T} went to Tom Klein.`,
+    `The shift ${T} went to someone else.`,
+  ],
+  [
+    'OFFER_REJECTED',
+    'owner',
+    {},
+    `Lukas Wolf rejected your offer for ${T}. You keep the shift.`,
+    `Your offer for ${T} was rejected.`,
+  ],
+  [
+    'OFFER_REJECTED',
+    'candidate',
+    {},
+    `Lukas Wolf rejected Mia Berg's offer for ${T}.`,
+    `The offer for ${T} was rejected.`,
+  ],
+  [
+    'OFFER_EXPIRED',
+    'owner',
+    {},
+    `Your offer for ${T} expired. You keep the shift.`,
+    `Your offer for ${T} expired. You keep the shift.`,
+  ],
+  [
+    'OFFER_EXPIRED',
+    'manager',
+    { kind: 'GIVE_AWAY' },
+    `Mia Berg's offer for ${T} expired without a taker.`,
+    `The offer for ${T} expired.`,
+  ],
+  [
+    'OFFER_EXPIRED',
+    'manager',
+    { kind: 'OPEN_SHIFT' },
+    `The open shift ${T} expired unfilled.`,
+    `The open shift ${T} expired unfilled.`,
+  ],
+  [
+    'ACCEPTANCE_INVALIDATED',
+    'candidate',
+    { reason: 'OWNER_DEACTIVATED' },
+    `Mia Berg's offer for ${T} was cancelled. Check open shifts if you still want it.`,
+    `The offer for ${T} was cancelled. Check open shifts if you still want it.`,
+  ],
+  [
+    'ACCEPTANCE_INVALIDATED',
+    'candidate',
+    {},
+    `Mia Berg's shift ${T} changed. Accept again if you still want it.`,
+    `The shift ${T} changed. Accept again if you still want it.`,
+  ],
+  [
+    'OPEN_SHIFT_FILLED',
+    'manager',
+    {},
+    `Lukas Wolf claimed the open shift ${T}.`,
+    `The open shift ${T} was filled.`,
+  ],
+  [
+    'OPEN_SHIFT_FILLED',
+    'selected',
+    {},
+    `You claimed the open shift ${T}.`,
+    `You claimed the open shift ${T}.`,
+  ],
+  [
+    'MEMBER_DEACTIVATED',
+    'manager',
+    {},
+    `Lukas Wolf deactivated Anna Roth. Their future shifts were reposted as open shifts.`,
+    `A member was deactivated. Their future shifts were reposted as open shifts.`,
+  ],
+];
 
 describe('notificationText', () => {
-  it.each([
-    ['OFFER_CREATED', 'eligible', `New shift available: ${T}.`],
-    ['OFFER_CREATED', 'manager', `A shift was offered: ${T}.`],
-    ['ACCEPTANCE_RECEIVED', 'owner', `Someone accepted the offer for ${T}.`],
-    ['ACCEPTANCE_RECEIVED', 'manager', `Someone accepted the offer for ${T}.`],
-    ['OFFER_APPROVED', 'selected', `You got the shift ${T}.`],
-    ['OFFER_APPROVED', 'owner', `Your offer for ${T} was approved.`],
-    ['OFFER_APPROVED', 'notSelected', `The shift ${T} went to someone else.`],
-    ['OFFER_REJECTED', 'owner', `The offer for ${T} was rejected.`],
-    ['OFFER_REJECTED', 'candidate', `The offer for ${T} was rejected.`],
-    ['OFFER_EXPIRED', 'owner', `The offer for ${T} expired.`],
-    ['OFFER_EXPIRED', 'manager', `The offer for ${T} expired.`],
-    [
-      'ACCEPTANCE_INVALIDATED',
-      'candidate',
-      `The shift ${T} changed — accept again if you still want it.`,
-    ],
-    ['OPEN_SHIFT_FILLED', 'selected', `You claimed the shift ${T}.`],
-    ['OPEN_SHIFT_FILLED', 'manager', `The open shift ${T} was filled.`],
-    ['MEMBER_DEACTIVATED', 'manager', 'A member was deactivated; their shifts were reposted.'],
-  ] as const)('%s / %s', (type, role, expected) => {
-    expect(text(type, role)).toBe(expected);
+  it.each(ROWS)('%s / %s %j: named', (type, role, extra, named) => {
+    expect(text(type, role, NAMES, extra)).toBe(named);
   });
 
-  it('ACCEPTANCE_INVALIDATED because the owner was deactivated: the offer is gone, no "accept again"', () => {
-    const note = n('ACCEPTANCE_INVALIDATED', 'candidate');
-    note.payload.reason = 'OWNER_DEACTIVATED';
-    expect(notificationText(note, 'Europe/Berlin')).toBe(
-      `The offer for ${T} was cancelled — check open shifts if you still want it.`,
+  it.each(ROWS)('%s / %s %j: fallback without names', (type, role, extra, _named, fallback) => {
+    expect(text(type, role, {}, extra)).toBe(fallback);
+  });
+
+  it('uses the whole fallback when only some names are known (never mixes forms)', () => {
+    expect(text('OFFER_APPROVED', 'notSelected', { selected: 'Tom Klein' })).toBe(
+      `The shift ${T} went to someone else.`,
+    );
+    expect(text('OFFER_APPROVED', 'owner', { actor: 'Lukas Wolf' })).toBe(
+      `Your offer for ${T} was approved.`,
+    );
+    expect(text('OFFER_APPROVED', 'selected', { owner: 'Mia Berg' })).toBe(
+      `You got the shift ${T}.`,
+    );
+  });
+
+  it('MEMBER_DEACTIVATED works without a shift time', () => {
+    const note = { type: 'MEMBER_DEACTIVATED' as const, payload: {}, names: NAMES };
+    expect(notificationText(note, 'UTC')).toBe(
+      'Lukas Wolf deactivated Anna Roth. Their future shifts were reposted as open shifts.',
     );
   });
 
@@ -58,5 +205,14 @@ describe('notificationText', () => {
     expect(
       notificationText({ ...n('OFFER_EXPIRED', 'owner'), payload: { role: 'owner' } }, 'UTC'),
     ).toBe('You have a new notification.');
+  });
+
+  it('works when names is omitted entirely', () => {
+    expect(
+      notificationText(
+        { type: 'OFFER_CREATED', payload: n('OFFER_CREATED', 'manager').payload },
+        'Europe/Berlin',
+      ),
+    ).toBe(`A shift was offered: ${T}.`);
   });
 });
