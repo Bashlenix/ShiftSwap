@@ -7,6 +7,7 @@ import {
   isLocalTime,
   localInstant,
   localRangeToInstants,
+  MAX_SHIFT_MS,
   type LocalRangeError,
 } from './local-time';
 import type { Db } from './member-import.planner';
@@ -132,7 +133,10 @@ export class ShiftImportPlanner {
       const missing = (['date', 'start', 'end'] as const).filter((c) => cell(c) === '');
       for (const c of missing) err(line, c, 'REQUIRED', `Enter the ${c}.`);
       if (missing.length === 0) {
-        const r = localRangeToInstants(date, start, end, org.timezone);
+        // The length is checked after the update re-resolve below, which may shorten it.
+        const r = localRangeToInstants(date, start, end, org.timezone, undefined, {
+          checkLength: false,
+        });
         if ('error' in r) {
           const { column, message } = rangeError(r.error, date, start, org.timezone);
           err(line, column, r.error, message);
@@ -254,8 +258,15 @@ export class ShiftImportPlanner {
           : undefined;
       if (target && !target.deletedAt && p.range) {
         // An update keeps an ambiguous fall-back wall time at the stored offset.
-        const kept = localRangeToInstants(p.date, p.start, p.end, org.timezone, target);
+        const kept = localRangeToInstants(p.date, p.start, p.end, org.timezone, target, {
+          checkLength: false,
+        });
         if (!('error' in kept)) p.range = kept;
+      }
+      if (p.range && p.range.endAt.getTime() - p.range.startAt.getTime() > MAX_SHIFT_MS) {
+        const { column, message } = rangeError('SHIFT_TOO_LONG', p.date, p.start, org.timezone);
+        err(line, column, 'SHIFT_TOO_LONG', message);
+        p.range = null;
       }
       if (ref && !target) {
         err(line, 'external_id', 'INVALID_FORMAT', 'No shift of this organization has this id.');
@@ -312,7 +323,7 @@ export class ShiftImportPlanner {
     const fileSlots = new Map<string, Slot[]>();
     const updatedIds = new Set<string>();
     for (const r of resolved) {
-      if (r.target && !r.target.deletedAt) updatedIds.add(r.target.id);
+      if (r.target && !r.target.deletedAt && !badLines.has(r.p.line)) updatedIds.add(r.target.id);
       if (!r.p.range || !r.assigneeId) continue;
       const list = fileSlots.get(r.assigneeId) ?? [];
       list.push({ line: r.p.line, ...r.p.range });

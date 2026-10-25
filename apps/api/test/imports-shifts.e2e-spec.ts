@@ -1,4 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
+import { createApp } from '../src/app.factory';
+import { IMPORT_TX_TIMEOUT_MS } from '../src/imports/apply-retry';
 import { readCsv } from '../src/imports/csv-reader';
 import type { Db } from '../src/imports/member-import.planner';
 import { ShiftImportApplier } from '../src/imports/shift-import.applier';
@@ -355,6 +357,37 @@ describe('shift CSV import: dry run (SDD §22)', () => {
       ),
     );
     expect(res.body).toMatchObject({ counts: { create: 3 }, errors: [] });
+  });
+
+  it('counts only rows without errors as updated: a failing row does not free the old slot', async () => {
+    const res = await post(
+      manager.cookie,
+      csv(
+        'S-1,2027-01-23,08:00,16:00,NoSuchSkill,A-1,Main,', // fails: S-1 stays where it is
+        ',2027-01-11,08:00,16:00,,A-1,,', // takes S-1's slot, which is still taken
+      ),
+    );
+    expect(res.body.errors).toEqual([
+      err(2, 'required_skills', 'UNKNOWN_SKILL'),
+      err(3, null, 'OVERLAP'),
+    ]);
+  });
+
+  it('re-imports a stored second-hour start that lasts exactly 16 h cleanly (SHIFT_TOO_LONG after the re-resolve)', async () => {
+    // Berlin falls back on 2026-10-25: 02:30 happens at 00:30Z and again at 01:30Z.
+    await ctx.prisma.shift.create({
+      data: {
+        organizationId: orgId,
+        externalId: 'S-DST',
+        startAt: new Date('2026-10-25T01:30:00Z'),
+        endAt: new Date('2026-10-25T17:30:00Z'),
+      },
+    });
+    const res = await post(manager.cookie, csv('S-DST,2026-10-25,02:30,18:30,,,,'));
+    expect(res.body).toMatchObject({ counts: { create: 0, update: 0, unchanged: 1 }, errors: [] });
+    // A new row has no stored time to prefer: the first 02:30 makes it 17 h.
+    const fresh = await post(manager.cookie, csv(',2026-10-25,02:30,18:30,,,,'));
+    expect(fresh.body.errors).toEqual([err(2, 'end', 'SHIFT_TOO_LONG')]);
   });
 
   it('flags overlapping file rows of the same assignee (half-open intervals)', async () => {
@@ -841,6 +874,24 @@ describe('shift CSV import: apply (SDD §22)', () => {
     expect(after.status).toBe('OPEN');
     // New start 10:00 Berlin (08:00Z) minus the 120 min lead time.
     expect(after.expiresAt).toEqual(new Date('2027-04-01T06:00:00Z'));
+    // The offer side-effect audit is marked as an import, like the shift audit.
+    const audit = await ctx.prisma.auditLog.findFirstOrThrow({
+      where: { organizationId: orgId, action: 'offer.shift_changed', entityId: offer.id },
+    });
+    expect(audit.metadata).toEqual({ invalidatedAcceptanceIds: [acc.id], source: 'CSV' });
+  });
+
+  it('a manual edit keeps its offer audit without a source key', async () => {
+    const s = await shift('OF-M', '2027-04-02T06:00:00Z', '2027-04-02T14:00:00Z', annaId);
+    const offer = await openGiveAway(s.id, annaId);
+    const res = await api(app, manager.cookie)
+      .patch(`/api/v1/orgs/${orgId}/shifts/${s.id}`)
+      .send({ version: 1, startAt: '2027-04-02T08:00:00Z' });
+    expect(res.status).toBe(200);
+    const audit = await ctx.prisma.auditLog.findFirstOrThrow({
+      where: { organizationId: orgId, action: 'offer.shift_changed', entityId: offer.id },
+    });
+    expect(audit.metadata).toEqual({ invalidatedAcceptanceIds: [] });
   });
 
   it('an assignee change cancels the OPEN offer with SHIFT_REASSIGNED', async () => {
@@ -853,6 +904,10 @@ describe('shift CSV import: apply (SDD §22)', () => {
       cancelReason: 'SHIFT_REASSIGNED',
     });
     expect((await byExt('RA-1')).assignedMembershipId).toBe(benId);
+    const audit = await ctx.prisma.auditLog.findFirstOrThrow({
+      where: { organizationId: orgId, action: 'offer.cancelled', entityId: offer.id },
+    });
+    expect(audit.metadata).toEqual({ notSelectedAcceptanceIds: [], source: 'CSV' });
   });
 
   it('a manual overlapping shift created after a clean dry run makes the apply fail with OVERLAP (Review Focus 1)', async () => {
@@ -1013,11 +1068,25 @@ describe('shift CSV import: apply (SDD §22)', () => {
   });
 
   it('a transaction timeout gives 422 TOO_MANY_ROWS, writes nothing and is not retried', async () => {
-    const applier = app.get(ShiftImportApplier) as unknown as { timeoutMs: number };
-    const timeoutMs = applier.timeoutMs;
-    applier.timeoutMs = 300;
+    // A second app with a 300 ms transaction timeout (token IMPORT_TX_TIMEOUT_MS).
+    const slowApp = await createApp({ env: { ...process.env, IMPORT_TX_TIMEOUT_MS: '300' } });
+    await slowApp.init();
+    expect(slowApp.get(IMPORT_TX_TIMEOUT_MS)).toBe(300);
     // Sleeps inside the transaction, after the first plan, past the shortened timeout.
-    const spy = afterPlanCall(2, () => new Promise((r) => setTimeout(r, 800)));
+    const planner = slowApp.get(ShiftImportPlanner);
+    const original = planner.plan.bind(planner);
+    let calls = 0;
+    const spy = jest.spyOn(planner, 'plan').mockImplementation(async (...args) => {
+      const plan = await original(...args);
+      if (++calls === 2) await new Promise((r) => setTimeout(r, 800));
+      return plan;
+    });
+    const apply = (body: string) =>
+      api(slowApp, manager.cookie)
+        .post(`/api/v1/orgs/${orgId}/imports/shifts?dryRun=false`)
+        .set('Content-Type', 'text/csv')
+        .set('X-Forwarded-For', ip())
+        .send(body);
     try {
       const before = await counts();
       const res = await apply(csv('TO-1,2027-07-01,08:00,16:00,Kitchen,A-1,,'));
@@ -1036,7 +1105,29 @@ describe('shift CSV import: apply (SDD §22)', () => {
       expect(await counts()).toEqual(before);
     } finally {
       spy.mockRestore();
-      applier.timeoutMs = timeoutMs;
+      await slowApp.close();
+    }
+  });
+
+  it('gives 503 SERVICE_UNAVAILABLE after three pool-exhaustion attempts, backing off 50 ms x attempt', async () => {
+    const p2028 = Object.assign(
+      new Error('Transaction API error: Unable to start a transaction in the given time.'),
+      { code: 'P2028' },
+    );
+    const spy = jest.spyOn(ctx.prisma, '$transaction').mockRejectedValue(p2028);
+    try {
+      const t0 = Date.now();
+      const res = await apply(csv('BUSY-1,2027-07-02,08:00,16:00,Kitchen,A-1,,'));
+      const elapsed = Date.now() - t0;
+      expect(res.status).toBe(503);
+      expect(res.body.error).toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'The server is busy. Please try again.',
+      });
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(elapsed).toBeGreaterThanOrEqual(150); // 50 + 100 between the three attempts
+    } finally {
+      spy.mockRestore();
     }
   });
 

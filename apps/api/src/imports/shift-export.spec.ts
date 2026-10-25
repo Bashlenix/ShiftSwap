@@ -1,5 +1,5 @@
 import { unescapeCell } from './csv-reader';
-import { escapeCell } from './shift-export';
+import { escapeCell, ShiftExporter } from './shift-export';
 
 describe('escapeCell', () => {
   it('prefixes cells that start with = + - @', () => {
@@ -26,4 +26,22 @@ describe('escapeCell', () => {
       expect(unescapeCell(escapeCell(value))).toBe(value);
     },
   );
+});
+
+describe('ShiftExporter range start', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('starts at the first instant of the local day, whatever the current date', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const exporter = new ShiftExporter({ shift: { findMany } } as never);
+    const org = { orgId: 'o', timezone: 'America/Havana' } as never;
+    // Havana falls back on 2026-11-01: midnight happens twice and the day starts at 04:00Z.
+    for (const now of ['2026-01-15T00:00:00Z', '2026-07-15T00:00:00Z']) {
+      jest.spyOn(Date, 'now').mockReturnValue(new Date(now).getTime());
+      await exporter.csv(org, { from: '2026-11-01', to: '2026-11-01' });
+      expect(findMany.mock.calls.at(-1)![0].where.startAt.gte).toEqual(
+        new Date('2026-11-01T04:00:00Z'),
+      );
+    }
+  });
 });

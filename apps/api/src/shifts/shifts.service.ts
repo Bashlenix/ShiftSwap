@@ -8,6 +8,7 @@ import {
   type UpdateShiftInput,
 } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
+import { sameSet } from '../common/same-set';
 import { DomainError } from '../common/domain-error';
 import type { Prisma } from '../generated/prisma/client';
 import { checkEligibility } from '../matching/eligibility';
@@ -58,9 +59,6 @@ export interface ShiftImportMarks {
 const notFound = () => new DomainError('NOT_FOUND', 'Not found');
 const RETRY = Symbol('retry');
 const MAX_LOCK_ATTEMPTS = 3;
-
-const sameSet = (a: string[], b: string[]) =>
-  a.length === b.length && a.every((x) => b.includes(x));
 
 @Injectable()
 export class ShiftsService {
@@ -276,6 +274,7 @@ export class ShiftsService {
         newStartAt: patch.startAt,
       },
       org.membershipId,
+      opts.marks ? { source: opts.marks.source } : {},
     );
     // The stored state, built without a re-read: the shift is locked, and `onShiftChanged`
     // only touches the offer and its acceptances.

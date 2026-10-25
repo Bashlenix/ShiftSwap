@@ -87,13 +87,15 @@ export class OfferLifecycle {
     shiftId: string,
     change: ShiftChange,
     actorMembershipId: string | null = null,
+    opts: { source?: 'CSV' } = {},
   ): Promise<void> {
+    const mark = opts.source ? { source: opts.source } : {};
     if (!change.assigneeChanged && !change.timesOrSkillsChanged) return;
     const offerId = await openOfferId(tx, orgId, shiftId);
     if (!offerId) return;
 
     if (change.assigneeChanged) {
-      await this.cancel(tx, orgId, offerId, 'SHIFT_REASSIGNED', actorMembershipId);
+      await this.cancel(tx, orgId, offerId, 'SHIFT_REASSIGNED', actorMembershipId, mark);
       return;
     }
 
@@ -130,7 +132,7 @@ export class OfferLifecycle {
       entityId: offerId,
       before: offerAudit(offer),
       after: offerAudit(after),
-      metadata: { invalidatedAcceptanceIds: invalidated },
+      metadata: { invalidatedAcceptanceIds: invalidated, ...mark },
     });
     if (pending.length > 0) {
       const shift = await tx.shift.findUniqueOrThrow({
@@ -164,6 +166,7 @@ export class OfferLifecycle {
     offerId: string,
     reason: 'SHIFT_REASSIGNED' | 'SHIFT_DELETED',
     actorMembershipId: string | null,
+    mark: { source?: 'CSV' } = {},
   ): Promise<void> {
     const offer = await tx.offer.findUniqueOrThrow({ where: { id: offerId } });
     assertOfferTransition(offer.kind, offer.status, 'CANCELLED');
@@ -186,7 +189,7 @@ export class OfferLifecycle {
       entityId: offerId,
       before: offerAudit(offer),
       after: offerAudit(after),
-      metadata: { notSelectedAcceptanceIds: notSelected },
+      metadata: { notSelectedAcceptanceIds: notSelected, ...mark },
     });
   }
 }
