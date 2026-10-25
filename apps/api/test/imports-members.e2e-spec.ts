@@ -117,15 +117,28 @@ describe('member CSV import: dry run (SDD §22)', () => {
     expect(await counts()).toEqual(before);
   });
 
-  it('defaults to a dry run and accepts text/plain', async () => {
+  it('defaults to a dry run when dryRun is absent', async () => {
     const res = await api(app, manager.cookie)
       .post(`/api/v1/orgs/${orgId}/imports/members`)
-      .set('Content-Type', 'text/plain')
+      .set('Content-Type', 'text/csv')
       .set('X-Forwarded-For', ip())
       .send(csv(',Someone New,,,,'));
     expect(res.status).toBe(200);
     expect(res.body.dryRun).toBe(true);
     expect(res.body.counts).toEqual({ create: 1, update: 0, unchanged: 0 });
+  });
+
+  it('accepts only text/csv: a text/plain body is not parsed and answers 400 (both routes)', async () => {
+    for (const kind of ['members', 'shifts']) {
+      const before = await counts();
+      const res = await api(app, manager.cookie)
+        .post(`/api/v1/orgs/${orgId}/imports/${kind}?dryRun=false`)
+        .set('Content-Type', 'text/plain')
+        .set('X-Forwarded-For', ip())
+        .send(csv(',Someone Plain,,,,'));
+      expect([kind, res.status, res.body.error.code]).toEqual([kind, 400, 'VALIDATION_FAILED']);
+      expect(await counts()).toEqual(before);
+    }
   });
 
   it('rejects a dryRun value other than true/false with 400', async () => {
@@ -155,7 +168,8 @@ describe('member CSV import: dry run (SDD §22)', () => {
   });
 
   const ruleCases: [string, () => string, string | null, string][] = [
-    ['missing display_name', () => ',,,,,', 'display_name', 'REQUIRED'],
+    // A row of only blanks is skipped (Excel padding); one other cell makes it a real row.
+    ['missing display_name', () => 'X-1,,,,,', 'display_name', 'REQUIRED'],
     ['display_name over 80 chars', () => `,${'x'.repeat(81)},,,,`, 'display_name', 'TOO_LONG'],
     ['invalid email', () => ',Valid Name,not-an-email,,,', 'email', 'INVALID_FORMAT'],
     [

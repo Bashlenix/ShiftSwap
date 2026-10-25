@@ -7,7 +7,7 @@ export type ImportUploadRequest = Request & { [IMPORT_BODY_TOO_LARGE]?: true };
 /** Mount path of the CSV upload parser: the import routes only (SDD §26). */
 export const IMPORTS_PATH = '/api/v1/orgs/:orgId/imports';
 
-const parseText = text({ type: ['text/csv', 'text/plain'], limit: '1mb' });
+const parseText = text({ type: 'text/csv', limit: '1mb' });
 
 /**
  * Raw CSV body parser. An oversized body does not end the request here: the request goes on
