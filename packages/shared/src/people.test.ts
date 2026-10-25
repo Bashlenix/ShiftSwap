@@ -81,6 +81,14 @@ describe('updateMemberSchema / resendInviteSchema / skillSchema', () => {
     expect(skillSchema.parse({ name: ' Bar ' }).name).toBe('Bar');
     expect(skillSchema.safeParse({ name: 'x'.repeat(41) }).success).toBe(false);
   });
+  it('skill names cannot contain the CSV list separators ; and |', () => {
+    for (const name of ['a;b', 'a|b', ';', 'Bar |']) {
+      const r = skillSchema.safeParse({ name });
+      expect(r.success, name).toBe(false);
+      expect(r.error?.issues[0].message).toBe('Skill names cannot contain ; or |');
+    }
+    expect(skillSchema.safeParse({ name: 'Bar, Grill' }).success).toBe(true);
+  });
 });
 
 describe('new error codes', () => {

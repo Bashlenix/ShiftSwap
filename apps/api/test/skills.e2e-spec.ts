@@ -67,6 +67,18 @@ describe('skills catalogue (FR-03)', () => {
     expect(blank.body.error.code).toBe('VALIDATION_FAILED');
   });
 
+  it('POST and PATCH reject ; and | in a name (CSV list separators) -> 400 VALIDATION_FAILED', async () => {
+    const ok = (await create(`Plain ${n++}`)).body;
+    for (const bad of ['Bar;Grill', 'Bar|Grill']) {
+      const c = await create(bad);
+      expect([bad, c.status, c.body.error.code]).toEqual([bad, 400, 'VALIDATION_FAILED']);
+      const r = await api(app, admin.cookie)
+        .patch(url(`/${ok.id}`))
+        .send({ name: bad });
+      expect([bad, r.status, r.body.error.code]).toEqual([bad, 400, 'VALIDATION_FAILED']);
+    }
+  });
+
   it('POST with a duplicate name (case-insensitive) -> 409 VALIDATION_FAILED', async () => {
     const name = `Kitchen ${n++}`;
     expect((await create(name)).status).toBe(201);

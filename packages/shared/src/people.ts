@@ -67,7 +67,13 @@ export const resendInviteSchema = z.object({
 export type ResendInviteInput = z.infer<typeof resendInviteSchema>;
 
 export const skillSchema = z.object({
-  name: z.string().trim().min(1, 'Enter a name').max(40, 'Use at most 40 characters'),
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Enter a name')
+    .max(40, 'Use at most 40 characters')
+    // ; and | separate skills inside a CSV cell, so a name holding one could not round-trip.
+    .refine((v) => !/[;|]/.test(v), 'Skill names cannot contain ; or |'),
 });
 export type SkillInput = z.infer<typeof skillSchema>;
 
