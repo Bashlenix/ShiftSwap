@@ -7,6 +7,7 @@ import { AcceptInvitePage } from './features/invites/AcceptInvitePage';
 import { CreateOrgPage } from './features/orgs/CreateOrgPage';
 import { AuditPage } from './features/audit/AuditPage';
 import { AvailabilityPage } from './features/availability/AvailabilityPage';
+import { ImportExportPage } from './features/imports/ImportExportPage';
 import { MembersPage } from './features/members/MembersPage';
 import { NotificationsPage } from './features/notifications/NotificationsPage';
 import { OpenOffersPage } from './features/offers/OpenOffersPage';
@@ -37,6 +38,7 @@ export const router = createBrowserRouter([
           { path: 'me/availability', element: <AvailabilityPage /> },
           { path: 'schedule', element: <SchedulePage /> },
           { path: 'members', element: <MembersPage /> },
+          { path: 'import', element: <ImportExportPage /> },
           { path: 'notifications', element: <NotificationsPage /> },
           { path: 'audit', element: <AuditPage /> },
           { path: 'settings', element: <SettingsPage /> },

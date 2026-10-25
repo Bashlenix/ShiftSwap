@@ -58,3 +58,28 @@ export async function apiSend<T>(
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
+
+/** Raw text body (CSV import); the api reads it as-is, so it is not JSON-encoded. */
+export async function apiSendText<T>(
+  method: 'POST' | 'PUT',
+  path: string,
+  text: string,
+): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    credentials: 'include',
+    headers: { ...appOrigin(), 'content-type': 'text/csv' },
+    body: text,
+  });
+  if (!response.ok) throw await failure(response);
+  return (await response.json()) as T;
+}
+
+/** A file download: the body as a blob plus the server's filename, when it names one. */
+export async function apiFetchBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await fetch(path, { credentials: 'include', headers: appOrigin() });
+  if (!response.ok) throw await failure(response);
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? null;
+  return { blob: await response.blob(), filename };
+}
