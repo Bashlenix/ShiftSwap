@@ -107,4 +107,46 @@ describe('localRangeToInstants (org-local CSV times)', () => {
       expect(localRangeToInstants('2026-10-24', '22:00', '02:30', TZ, pref)).toEqual(pref);
     });
   });
+
+  describe.each([
+    ['summer', '2026-07-01T12:00:00Z'],
+    ['winter', '2026-12-01T12:00:00Z'],
+  ])('independent of the current date (now = %s)', (_name, now) => {
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date(now) });
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+    const pref = {
+      startAt: new Date('2026-10-25T01:30:00Z'),
+      endAt: new Date('2026-10-25T05:00:00Z'),
+    };
+
+    it('start: first occurrence without a preference, stored instant with one', () => {
+      expect(localRangeToInstants('2026-10-25', '02:30', '06:00', TZ)).toEqual({
+        startAt: new Date('2026-10-25T00:30:00Z'),
+        endAt: new Date('2026-10-25T05:00:00Z'),
+      });
+      expect(localRangeToInstants('2026-10-25', '02:30', '06:00', TZ, pref)).toEqual(pref);
+    });
+
+    it('end: first occurrence without a preference, stored instant with one', () => {
+      const p = {
+        startAt: new Date('2026-10-24T20:00:00Z'),
+        endAt: new Date('2026-10-25T01:30:00Z'),
+      };
+      expect(localRangeToInstants('2026-10-24', '22:00', '02:30', TZ)).toEqual({
+        startAt: p.startAt,
+        endAt: new Date('2026-10-25T00:30:00Z'),
+      });
+      expect(localRangeToInstants('2026-10-24', '22:00', '02:30', TZ, p)).toEqual(p);
+    });
+
+    it('still reports the spring-forward gap', () => {
+      expect(localRangeToInstants('2027-03-28', '02:30', '06:00', TZ)).toEqual({
+        error: 'INVALID_TIME',
+      });
+    });
+  });
 });

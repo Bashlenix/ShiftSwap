@@ -20,8 +20,9 @@ export function isLocalTime(time: string): boolean {
 
 /**
  * The instant of a valid date and time in `tz`, or null when that wall-clock time does not exist
- * there (spring-forward gap). luxon moves such times forward, so the built time's hour and minute
- * differ from the input. An ambiguous fall-back time takes luxon's earlier (summer-time) offset.
+ * there (spring-forward gap). An ambiguous fall-back time resolves to its first occurrence (the
+ * earlier instant), or to `prefer` when that instant shows this wall time. The result never
+ * depends on the current date: both candidate offsets are taken from a day before and after.
  */
 export function localInstant(
   date: string,
@@ -31,23 +32,26 @@ export function localInstant(
 ): DateTime | null {
   const [year, month, day] = date.split('-').map(Number);
   const [hour, minute] = time.split(':').map(Number);
-  const dt = DateTime.fromObject({ year, month, day, hour, minute }, { zone: tz });
-  if (!dt.isValid || dt.hour !== hour || dt.minute !== minute) return null;
-  if (prefer) {
-    // An ambiguous wall time (fall-back hour) exists at two offsets: keep the stored instant
-    // when it shows this wall time, so a re-import does not move the shift by an hour.
-    const p = DateTime.fromJSDate(prefer, { zone: tz });
-    if (
-      p.year === year &&
-      p.month === month &&
-      p.day === day &&
-      p.hour === hour &&
-      p.minute === minute
-    ) {
-      return p;
-    }
-  }
-  return dt;
+  if (!DateTime.fromObject({ year, month, day, hour, minute }, { zone: 'UTC' }).isValid)
+    return null;
+  const naive = Date.UTC(year, month - 1, day, hour, minute);
+  const DAY = 24 * 3600_000;
+  const offsets = new Set(
+    [naive - DAY, naive + DAY].map((t) => DateTime.fromMillis(t, { zone: tz }).offset),
+  );
+  const matches = [...offsets]
+    .map((o) => DateTime.fromMillis(naive - o * 60_000, { zone: tz }))
+    .filter(
+      (d) =>
+        d.year === year &&
+        d.month === month &&
+        d.day === day &&
+        d.hour === hour &&
+        d.minute === minute,
+    )
+    .sort((x, y) => x.toMillis() - y.toMillis());
+  if (matches.length === 0) return null;
+  return matches.find((d) => prefer && d.toMillis() === prefer.getTime()) ?? matches[0];
 }
 
 /**
