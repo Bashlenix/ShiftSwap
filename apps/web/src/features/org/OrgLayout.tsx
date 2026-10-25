@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   Clock,
+  FileUp,
   HandHelping,
   LogOut,
   ScrollText,
@@ -175,6 +176,7 @@ export function OrgLayout() {
     { to: `${base}/schedule`, label: 'Schedule', icon: CalendarDays },
     { to: `${base}/review`, label: 'Offer review', icon: ClipboardCheck },
     { to: `${base}/members`, label: 'Members', icon: Users },
+    { to: `${base}/import`, label: 'Import / Export', icon: FileUp },
     { to: `${base}/audit`, label: 'Audit', icon: ScrollText },
   ];
   const admin: NavItem[] = [{ to: `${base}/settings`, label: 'Settings', icon: Settings }];

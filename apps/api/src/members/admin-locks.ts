@@ -39,3 +39,40 @@ export async function lockOpenInvites(tx: Tx, orgId: string, membershipId: strin
        AND accepted_at IS NULL AND revoked_at IS NULL
      ORDER BY id FOR UPDATE`;
 }
+
+/**
+ * Locks the given memberships, plus every ACTIVE admin of the org when `withAdmins`, in ONE
+ * statement ordered by id (the multi-member form of `lockMemberAndAdmins`). Returns the ids
+ * that were locked. Only valid inside a transaction.
+ */
+export async function lockMembersAndAdmins(
+  tx: Tx,
+  orgId: string,
+  membershipIds: string[],
+  withAdmins: boolean,
+): Promise<string[]> {
+  const ids = [...new Set(membershipIds)];
+  if (ids.length === 0 && !withAdmins) return [];
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "memberships"
+    WHERE organization_id = ${orgId}
+      AND (id = ANY(${ids}::text[])
+           OR (${withAdmins}::boolean AND access_level = 'ADMIN' AND status = 'ACTIVE'))
+    ORDER BY id FOR NO KEY UPDATE`;
+  return rows.map((r) => r.id);
+}
+
+/** `lockOpenInvites` for several members in one statement, ascending invite id. */
+export async function lockOpenInvitesOf(
+  tx: Tx,
+  orgId: string,
+  membershipIds: string[],
+): Promise<void> {
+  const ids = [...new Set(membershipIds)];
+  if (ids.length === 0) return;
+  await tx.$queryRaw`
+    SELECT id FROM "invites"
+     WHERE organization_id = ${orgId} AND membership_id = ANY(${ids}::text[])
+       AND accepted_at IS NULL AND revoked_at IS NULL
+     ORDER BY id FOR UPDATE`;
+}

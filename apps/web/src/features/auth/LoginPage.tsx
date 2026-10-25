@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AuthLayout } from '../../components/AuthLayout';
+import { Wordmark } from '../../components/Brand';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
@@ -53,6 +54,10 @@ export function LoginPage() {
 
   return (
     <AuthLayout>
+      {/* From md up the brand panel already shows the wordmark. */}
+      <div data-testid="mobile-wordmark" className="mb-6 md:hidden">
+        <Wordmark />
+      </div>
       <Card>
         <CardHeader>
           <CardTitle>Log in to ShiftSwap</CardTitle>

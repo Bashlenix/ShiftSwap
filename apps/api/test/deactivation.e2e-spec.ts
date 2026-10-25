@@ -1,5 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { DateTime } from 'luxon';
+import { AccountService } from '../src/account/account.service';
+import { MembersController } from '../src/members/members.controller';
 import { api, createTestApp, makeMember, makeOrg, type TestCtx } from './helpers/test-app';
 
 type Member = { membershipId: string; cookie?: string };
@@ -75,6 +77,17 @@ describe('deactivate / reactivate members (FR-15, SDD §17)', () => {
   });
   afterAll(async () => {
     await app?.close();
+  });
+
+  it('members and account share ONE DeactivationService instance', () => {
+    const members = app.get(MembersController, { strict: false }) as unknown as {
+      deactivation: unknown;
+    };
+    const account = app.get(AccountService, { strict: false }) as unknown as {
+      deactivation: unknown;
+    };
+    expect(members.deactivation).toBeDefined();
+    expect(account.deactivation).toBe(members.deactivation);
   });
 
   it('converts give-aways, unassigns and reposts future shifts, withdraws acceptances', async () => {

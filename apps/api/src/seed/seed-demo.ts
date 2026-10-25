@@ -4,6 +4,7 @@ import type { PrismaClient } from '../generated/prisma/client';
 import {
   DEMO_ACCOUNTS,
   DEMO_INVITES,
+  DEMO_MEMBER_EXTERNAL_IDS,
   DEMO_NOTIFICATIONS,
   DEMO_MEMBER_SKILLS,
   DEMO_OFFERS,
@@ -78,6 +79,7 @@ export async function seedDemo(
           displayName: account.name,
           email: account.email,
           accessLevel: m.accessLevel,
+          externalId: m.org === 'lindenhof' ? DEMO_MEMBER_EXTERNAL_IDS[account.email] : null,
         },
       });
       memberIds.set(`${m.org}|${account.email}`, membership.id);
@@ -92,6 +94,7 @@ export async function seedDemo(
         displayName: p.name,
         email: null,
         accessLevel: p.accessLevel,
+        externalId: p.org === 'lindenhof' ? DEMO_MEMBER_EXTERNAL_IDS[p.name] : null,
       },
     });
     memberIds.set(`${p.org}|${p.name}`, membership.id);
@@ -166,6 +169,7 @@ export async function seedDemo(
     data: shiftRows.map((r) => ({
       id: r.id,
       organizationId: orgIds.get(r.def.org)!,
+      externalId: r.def.externalId ?? null,
       startAt: r.startAt,
       endAt: r.endAt,
       assignedMembershipId: r.def.assignee

@@ -58,6 +58,8 @@ export function errorMessage(
     }
     case 'EMAIL_MISMATCH':
       return 'This invite is for a different email address.';
+    case 'IMPORT_INVALID':
+      return 'This file has problems. See the list below.';
     case 'RATE_LIMITED':
       return 'Too many requests. Please wait a moment and try again.';
     default:

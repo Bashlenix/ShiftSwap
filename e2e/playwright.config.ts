@@ -16,11 +16,18 @@ export default defineConfig({
   // second project that starts only after the first one has finished.
   // chromium-people depends on chromium: that dependency, not file order, sets the order.
   projects: [
-    { name: 'chromium', testIgnore: /people-flow/, use: { browserName: 'chromium' } },
+    { name: 'chromium', testIgnore: /(people|csv)-flow/, use: { browserName: 'chromium' } },
     {
       name: 'chromium-people',
       testMatch: /people-flow/,
       dependencies: ['chromium'],
+      use: { browserName: 'chromium' },
+    },
+    // csv-flow runs after people-flow, so it sees the same seeded data plus Mia deactivated.
+    {
+      name: 'chromium-csv',
+      testMatch: /csv-flow/,
+      dependencies: ['chromium-people'],
       use: { browserName: 'chromium' },
     },
   ],

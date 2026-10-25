@@ -56,6 +56,20 @@ describe('preferences API', () => {
     });
   });
 
+  it('two simultaneous PUTs from the same member both succeed', async () => {
+    const mk = (value: string) => [{ weekday: 1, slot: 'MORNING', value }];
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        api(app, anna.cookie)
+          .put(url())
+          .send({ entries: mk(i % 2 ? 'AVOID' : 'PREFERRED') }),
+      ),
+    );
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    const get = await api(app, anna.cookie).get(url());
+    expect(get.body.entries).toHaveLength(1);
+  });
+
   it("member A's grid is not visible to member B", async () => {
     const res = await api(app, ben.cookie).get(url());
     expect(res.body).toEqual({ entries: [] });

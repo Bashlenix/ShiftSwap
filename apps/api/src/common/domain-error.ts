@@ -19,6 +19,7 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   SKILL_IN_USE: 409,
   EMAIL_MISMATCH: 403,
   RATE_LIMITED: 429,
+  IMPORT_INVALID: 422,
   INTERNAL: 500,
 };
 

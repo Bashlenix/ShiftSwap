@@ -118,6 +118,16 @@ test("Maria deactivates Mia and Mia's shifts become open shifts", async ({ page 
   ).toBeVisible();
 
   await openPage(page, 'Schedule', 'Schedule');
+  // The seed puts Mia's shift tomorrow (Berlin time). On a Sunday that is next week, which
+  // the schedule only shows after "Next week".
+  const berlinWeekday = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    timeZone: 'Europe/Berlin',
+  }).format(new Date());
+  if (berlinWeekday === 'Sun') {
+    await page.getByRole('link', { name: 'Next week' }).click();
+    await expect(page.getByText(/^Week of /)).toBeVisible();
+  }
   const unassigned = page
     .getByRole('row')
     .filter({ has: page.getByRole('rowheader', { name: 'Unassigned' }) });

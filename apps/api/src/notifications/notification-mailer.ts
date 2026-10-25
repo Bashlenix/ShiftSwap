@@ -73,7 +73,7 @@ export class NotificationMailer {
   private claim(limit: number): Promise<string[]> {
     return this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "notifications" WHERE email_dispatched_at IS NULL
+        SELECT id FROM "notifications" WHERE email_dispatched_at IS NULL AND type <> 'MEMBER_DEACTIVATED'
          ORDER BY created_at, id LIMIT ${limit} FOR UPDATE SKIP LOCKED`;
       const ids = rows.map((r) => r.id);
       if (ids.length === 0) return ids;

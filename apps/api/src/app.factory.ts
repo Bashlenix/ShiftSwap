@@ -8,6 +8,7 @@ import { clientForwardedProto } from './auth/forwarded-proto';
 import { isTrustedOrigin } from './config/auth-config';
 import { ErrorFilter } from './common/error.filter';
 import { AppModule } from './app.module';
+import { IMPORTS_PATH, importBodyParser } from './imports/import-body';
 import type { PrismaClient } from './generated/prisma/client';
 
 export interface CreateAppOptions {
@@ -51,6 +52,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<INestAp
     next();
   });
   expressApp.all('/api/auth/*splat', toNodeHandler(app.get<Auth>(AUTH)));
+  // Raw CSV uploads (text/csv only; anything else reaches the controller unparsed and gets 400) on the import routes only; json() skips those types.
+  app.use(IMPORTS_PATH, importBodyParser);
   app.use(json());
   app.enableShutdownHooks();
   return app;

@@ -765,7 +765,7 @@ In-app is the reliable channel (written in the same transaction as the change); 
 
 - Placeholders and deactivated members never receive notifications.
 - Recipients = all eligible members (no top-N batching).
-- Email dispatch: services collect messages in a per-request list; an after-commit hook sends them. A rolled-back transaction sends nothing.
+- Email dispatch: the notifications table is the outbox. Rows of email types are written with email_dispatched_at = null in the business transaction; a dispatcher claims pending rows (FOR UPDATE SKIP LOCKED), marks them dispatched, commits, then sends — triggered right after each successful write request and by a 60-second scheduler. Only committed rows are ever sent, so a rolled-back transaction sends nothing; each email goes out at most once (no retry). MEMBER_DEACTIVATED stays in-app only.
 - Email failure → `warn` log with notification id; in-app row remains.
 - Expiry notifications come from the 5-minute scheduler; lazy expiry during a write also notifies.
 - Email templates are plain, accessible HTML + text alternative, with a deep link to the relevant screen.

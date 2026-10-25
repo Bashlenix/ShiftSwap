@@ -30,3 +30,34 @@ export async function lockMembership(tx: Tx, orgId: string, membershipId: string
     SELECT id FROM "memberships" WHERE id = ${membershipId} AND organization_id = ${orgId} FOR NO KEY UPDATE`;
   if (rows.length === 0) throw notFound();
 }
+
+/**
+ * Locks the OPEN offers of the given shifts in ONE statement, ascending offer id (the multi-shift
+ * form of `OfferLifecycle.lockOpenOfferOf`). Returns the locked offer ids. Take it before
+ * `lockShifts`; the caller re-reads the OPEN offers after the shift locks and retries when the
+ * set changed.
+ */
+export async function lockOpenOffersOf(
+  tx: Tx,
+  orgId: string,
+  shiftIds: string[],
+): Promise<string[]> {
+  const ids = [...new Set(shiftIds)];
+  if (ids.length === 0) return [];
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "offers"
+     WHERE organization_id = ${orgId} AND shift_id = ANY(${ids}::text[]) AND status = 'OPEN'
+     ORDER BY id FOR UPDATE`;
+  return rows.map((r) => r.id);
+}
+
+/** Locks the given shifts in ONE statement, ascending id. Returns the locked ids. */
+export async function lockShifts(tx: Tx, orgId: string, shiftIds: string[]): Promise<string[]> {
+  const ids = [...new Set(shiftIds)];
+  if (ids.length === 0) return [];
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "shifts"
+     WHERE organization_id = ${orgId} AND id = ANY(${ids}::text[])
+     ORDER BY id FOR UPDATE`;
+  return rows.map((r) => r.id);
+}

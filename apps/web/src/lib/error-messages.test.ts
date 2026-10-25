@@ -29,6 +29,7 @@ describe('errorMessage', () => {
     ['INVITE_INVALID', 'This invite is no longer valid.'],
     ['SKILL_IN_USE', 'This skill is still required by upcoming shifts.'],
     ['EMAIL_MISMATCH', 'This invite is for a different email address.'],
+    ['IMPORT_INVALID', 'This file has problems. See the list below.'],
     ['RATE_LIMITED', 'Too many requests. Please wait a moment and try again.'],
   ] as const)('maps %s', (code, text) => {
     expect(errorMessage(new ApiError(409, { error: { code, message: 'x' } }))).toBe(text);

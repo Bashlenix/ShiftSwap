@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiFetch, apiSend } from './api';
+import { ApiError, apiFetch, apiFetchBlob, apiSend, apiSendText } from './api';
 
 function mockFetch(status: number, body?: unknown) {
   const fn = vi.fn().mockResolvedValue(
@@ -70,5 +70,46 @@ describe('api client', () => {
       status: 409,
       code: 'OFFER_ALREADY_FILLED',
     });
+  });
+
+  it('apiSendText posts the raw text as text/csv with credentials and origin', async () => {
+    const fn = mockFetch(200, { ok: true });
+    await expect(apiSendText('POST', '/x', 'a,b\n')).resolves.toEqual({ ok: true });
+    expect(fn).toHaveBeenCalledWith('/x', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { ...origin, 'content-type': 'text/csv' },
+      body: 'a,b\n',
+    });
+  });
+
+  it('apiSendText throws ApiError with parsed code and details', async () => {
+    mockFetch(422, { error: { code: 'IMPORT_INVALID', message: 'x', details: { rows: [] } } });
+    await expect(apiSendText('POST', '/x', 't')).rejects.toMatchObject({
+      status: 422,
+      code: 'IMPORT_INVALID',
+      details: { rows: [] },
+    });
+  });
+
+  it('apiFetchBlob returns the blob and the Content-Disposition filename', async () => {
+    const fn = vi.fn().mockResolvedValue(
+      new Response('x', {
+        status: 200,
+        headers: { 'content-disposition': 'attachment; filename="shifts-a-to-b.csv"' },
+      }),
+    );
+    vi.stubGlobal('fetch', fn);
+    const out = await apiFetchBlob('/x');
+    expect(fn).toHaveBeenCalledWith('/x', { credentials: 'include', headers: origin });
+    expect(out.filename).toBe('shifts-a-to-b.csv');
+    expect(await out.blob.text()).toBe('x');
+  });
+
+  it('apiFetchBlob gives a null filename without the header and throws on errors', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x')));
+    expect((await apiFetchBlob('/x')).filename).toBeNull();
+    mockFetch(400, { error: { code: 'VALIDATION_FAILED', message: 'x' } });
+    await expect(apiFetchBlob('/x')).rejects.toMatchObject({ status: 400 });
   });
 });

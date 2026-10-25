@@ -75,6 +75,16 @@ export const DEMO_INVITES: {
   },
 ];
 
+/** Café Lindenhof external ids, keyed by email or placeholder name. The pending invite gets none. */
+export const DEMO_MEMBER_EXTERNAL_IDS: Record<string, string> = {
+  'maria@shiftswap.test': 'E-001',
+  'tom@shiftswap.test': 'E-002',
+  'anna@shiftswap.test': 'E-003',
+  'lukas@shiftswap.test': 'E-004',
+  'mia@shiftswap.test': 'E-005',
+  'Paul Weber': 'E-006',
+};
+
 export const DEMO_SKILLS: { org: DemoOrgKey; name: string }[] = [
   { org: 'lindenhof', name: 'Barista' },
   { org: 'lindenhof', name: 'Service' },
@@ -120,6 +130,8 @@ export const DEMO_PREFERENCES: {
 
 export interface DemoShift {
   key: string;
+  /** CSV matching key; only Café Lindenhof shifts have one. */
+  externalId?: string;
   org: DemoOrgKey;
   dayOffset: number;
   start: string;
@@ -133,6 +145,7 @@ export interface DemoShift {
 export const DEMO_SHIFTS: DemoShift[] = [
   {
     key: 'L1',
+    externalId: 'S-1001',
     org: 'lindenhof',
     dayOffset: 1,
     start: '07:00',
@@ -142,6 +155,7 @@ export const DEMO_SHIFTS: DemoShift[] = [
   },
   {
     key: 'L2',
+    externalId: 'S-1002',
     org: 'lindenhof',
     dayOffset: 1,
     start: '13:00',
@@ -151,6 +165,7 @@ export const DEMO_SHIFTS: DemoShift[] = [
   },
   {
     key: 'L3',
+    externalId: 'S-1003',
     org: 'lindenhof',
     dayOffset: 2,
     start: '07:00',
@@ -160,6 +175,7 @@ export const DEMO_SHIFTS: DemoShift[] = [
   },
   {
     key: 'L4',
+    externalId: 'S-1004',
     org: 'lindenhof',
     dayOffset: 2,
     start: '17:00',
@@ -169,6 +185,7 @@ export const DEMO_SHIFTS: DemoShift[] = [
   },
   {
     key: 'L5',
+    externalId: 'S-1005',
     org: 'lindenhof',
     dayOffset: 3,
     start: '18:00',
@@ -178,6 +195,7 @@ export const DEMO_SHIFTS: DemoShift[] = [
   },
   {
     key: 'L6',
+    externalId: 'S-1006',
     org: 'lindenhof',
     dayOffset: 4,
     start: '07:00',
@@ -187,6 +205,7 @@ export const DEMO_SHIFTS: DemoShift[] = [
   },
   {
     key: 'L7',
+    externalId: 'S-1007',
     org: 'lindenhof',
     dayOffset: 5,
     start: '10:00',
@@ -196,6 +215,7 @@ export const DEMO_SHIFTS: DemoShift[] = [
   },
   {
     key: 'L8',
+    externalId: 'S-1008',
     org: 'lindenhof',
     dayOffset: 6,
     start: '22:00',

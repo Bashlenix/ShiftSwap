@@ -17,9 +17,43 @@ import { lockMembership, lockShift } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import { lockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { SHIFT_INCLUDE, toAuditSnapshot, toShiftDto, type ShiftRow } from './shift-mapper';
+import {
+  SHIFT_INCLUDE,
+  toAuditSnapshot,
+  toShiftDto,
+  type AuditableShift,
+  type ShiftRow,
+} from './shift-mapper';
 
 type Tx = Prisma.TransactionClient;
+
+/** Values of a new shift; the caller has resolved and validated them. */
+export interface NewShift {
+  startAt: Date;
+  endAt: Date;
+  /** Unique. */
+  skillIds: string[];
+  assignedMembershipId: string | null;
+  location: string | null;
+  notes: string | null;
+}
+
+/** A shift edit: times always, any other field only when defined. */
+export interface ShiftPatch {
+  startAt: Date;
+  endAt: Date;
+  skillIds?: string[];
+  assignedMembershipId?: string | null;
+  location?: string | null;
+  notes?: string | null;
+}
+
+/** Marks a write as coming from a CSV import (SDD §22). */
+export interface ShiftImportMarks {
+  source: 'CSV';
+  /** Stored on create only; null for a row without one. */
+  externalId?: string | null;
+}
 
 const notFound = () => new DomainError('NOT_FOUND', 'Not found');
 const RETRY = Symbol('retry');
@@ -69,28 +103,51 @@ export class ShiftsService {
         await this.lockActiveAssignee(tx, org.orgId, input.assignedMembershipId);
       }
       await lockSkills(tx, org.orgId, skillIds);
-      const created = await tx.shift.create({
-        data: {
-          organizationId: org.orgId,
-          startAt: new Date(input.startAt),
-          endAt: new Date(input.endAt),
-          assignedMembershipId: input.assignedMembershipId,
-          location: input.location ?? null,
-          notes: input.notes ?? null,
-          skills: { create: skillIds.map((skillId) => ({ skillId })) },
-        },
-        include: SHIFT_INCLUDE,
-      });
-      await this.audit.record(tx, {
-        orgId: org.orgId,
-        actorMembershipId: org.membershipId,
-        action: 'shift.created',
-        entityType: 'shift',
-        entityId: created.id,
-        after: toAuditSnapshot(created),
+      const created = await this.createInTx(tx, org, {
+        startAt: new Date(input.startAt),
+        endAt: new Date(input.endAt),
+        skillIds,
+        assignedMembershipId: input.assignedMembershipId,
+        location: input.location ?? null,
+        notes: input.notes ?? null,
       });
       return { shift: toShiftDto(created), warnings: await this.warningsFor(tx, org, created) };
     });
+  }
+
+  /**
+   * Inserts a shift and audits `shift.created`. The caller holds the locks (active assignee
+   * membership, then the skills) and has validated the values. `marks` tags an import.
+   */
+  async createInTx(
+    tx: Tx,
+    org: OrgContext,
+    data: NewShift,
+    marks?: ShiftImportMarks,
+  ): Promise<ShiftRow> {
+    const created = await tx.shift.create({
+      data: {
+        organizationId: org.orgId,
+        startAt: data.startAt,
+        endAt: data.endAt,
+        assignedMembershipId: data.assignedMembershipId,
+        location: data.location,
+        notes: data.notes,
+        ...(marks ? { source: marks.source, externalId: marks.externalId } : {}),
+        skills: { create: data.skillIds.map((skillId) => ({ skillId })) },
+      },
+      include: SHIFT_INCLUDE,
+    });
+    await this.audit.record(tx, {
+      orgId: org.orgId,
+      actorMembershipId: org.membershipId,
+      action: 'shift.created',
+      entityType: 'shift',
+      entityId: created.id,
+      after: toAuditSnapshot(created),
+      ...(marks ? { metadata: { source: marks.source } } : {}),
+    });
+    return created;
   }
 
   async update(
@@ -139,57 +196,107 @@ export class ShiftsService {
         );
       }
 
-      const { count } = await tx.shift.updateMany({
-        where: { id: shiftId, organizationId: org.orgId, version: input.version, deletedAt: null },
-        data: {
+      await this.updateInTx(
+        tx,
+        org,
+        shiftId,
+        before,
+        {
           startAt: new Date(startAt),
           endAt: new Date(endAt),
-          ...(input.assignedMembershipId !== undefined
-            ? { assignedMembershipId: input.assignedMembershipId }
-            : {}),
-          ...(input.location !== undefined ? { location: input.location } : {}),
-          ...(input.notes !== undefined ? { notes: input.notes } : {}),
-          version: { increment: 1 },
+          skillIds,
+          assignedMembershipId: input.assignedMembershipId,
+          location: input.location,
+          notes: input.notes,
         },
-      });
-      if (count === 0) await this.failWrite(tx, org.orgId, shiftId);
-
-      if (skillIds) {
-        await tx.shiftSkill.deleteMany({ where: { shiftId } });
-        await tx.shiftSkill.createMany({ data: skillIds.map((skillId) => ({ shiftId, skillId })) });
-      }
-      const newStartAt = new Date(startAt);
-      await this.lifecycle.onShiftChanged(
-        tx,
-        org.orgId,
-        shiftId,
-        {
-          timesOrSkillsChanged:
-            newStartAt.getTime() !== before.startAt.getTime() ||
-            new Date(endAt).getTime() !== before.endAt.getTime() ||
-            (skillIds !== undefined &&
-              !sameSet(
-                skillIds,
-                before.skills.map((s) => s.skillId),
-              )),
-          assigneeChanged:
-            input.assignedMembershipId !== undefined &&
-            input.assignedMembershipId !== before.assignedMembershipId,
-          newStartAt,
-        },
-        org.membershipId,
+        { version: input.version },
       );
       const after = await this.findInOrg(org.orgId, shiftId, tx);
-      await this.audit.record(tx, {
-        orgId: org.orgId,
-        actorMembershipId: org.membershipId,
-        action: 'shift.updated',
-        entityType: 'shift',
-        entityId: shiftId,
-        before: toAuditSnapshot(before),
-        after: toAuditSnapshot(after),
-      });
       return { shift: toShiftDto(after), warnings: await this.warningsFor(tx, org, after) };
+    });
+  }
+
+  /**
+   * Writes a shift edit and its offer side effects (`OfferLifecycle.onShiftChanged`), then audits
+   * `shift.updated`. The caller holds the locks in the order offer -> shift -> membership ->
+   * skills and has validated the values. An undefined field stays as it is. With
+   * `opts.version` the write is optimistic (409 on a miss); an import passes none, because it
+   * re-read the shift under its lock. `opts.marks` tags an import in the audit. Returns nothing:
+   * a caller that needs the row re-reads it.
+   */
+  async updateInTx(
+    tx: Tx,
+    org: OrgContext,
+    shiftId: string,
+    before: AuditableShift,
+    patch: ShiftPatch,
+    opts: { version?: number; marks?: ShiftImportMarks } = {},
+  ): Promise<void> {
+    const { count } = await tx.shift.updateMany({
+      where: {
+        id: shiftId,
+        organizationId: org.orgId,
+        deletedAt: null,
+        ...(opts.version !== undefined ? { version: opts.version } : {}),
+      },
+      data: {
+        startAt: patch.startAt,
+        endAt: patch.endAt,
+        ...(patch.assignedMembershipId !== undefined
+          ? { assignedMembershipId: patch.assignedMembershipId }
+          : {}),
+        ...(patch.location !== undefined ? { location: patch.location } : {}),
+        ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+        version: { increment: 1 },
+      },
+    });
+    if (count === 0) await this.failWrite(tx, org.orgId, shiftId);
+
+    const { skillIds } = patch;
+    if (skillIds) {
+      await tx.shiftSkill.deleteMany({ where: { shiftId } });
+      await tx.shiftSkill.createMany({ data: skillIds.map((skillId) => ({ shiftId, skillId })) });
+    }
+    await this.lifecycle.onShiftChanged(
+      tx,
+      org.orgId,
+      shiftId,
+      {
+        timesOrSkillsChanged:
+          patch.startAt.getTime() !== before.startAt.getTime() ||
+          patch.endAt.getTime() !== before.endAt.getTime() ||
+          (skillIds !== undefined &&
+            !sameSet(
+              skillIds,
+              before.skills.map((s) => s.skillId),
+            )),
+        assigneeChanged:
+          patch.assignedMembershipId !== undefined &&
+          patch.assignedMembershipId !== before.assignedMembershipId,
+        newStartAt: patch.startAt,
+      },
+      org.membershipId,
+    );
+    // The stored state, built without a re-read: the shift is locked, and `onShiftChanged`
+    // only touches the offer and its acceptances.
+    const after: AuditableShift = {
+      startAt: patch.startAt,
+      endAt: patch.endAt,
+      assignedMembershipId:
+        patch.assignedMembershipId !== undefined
+          ? patch.assignedMembershipId
+          : before.assignedMembershipId,
+      skills: skillIds ? skillIds.map((skillId) => ({ skillId })) : before.skills,
+    };
+    await this.audit.record(tx, {
+      orgId: org.orgId,
+      actorMembershipId: org.membershipId,
+      action: 'shift.updated',
+      entityType: 'shift',
+      entityId: shiftId,
+      before: toAuditSnapshot(before),
+      after: toAuditSnapshot(after),
+      ...(opts.marks ? { metadata: { source: opts.marks.source } } : {}),
     });
   }
 

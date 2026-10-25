@@ -1,0 +1,4 @@
+external_id,display_name,email,skills,weekly_limit_hours,access_level
+E-007,Nina Roth,nina@shiftswap.test,Barista;Service,30,EMPLOYEE
+E-008,Felix Neumann,,Kitchen,,
+E-003,Anna Schmidt,anna@shiftswap.test,Barista;Service,25,

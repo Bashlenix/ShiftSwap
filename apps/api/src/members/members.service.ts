@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
+  AccessLevel,
   CreateMemberInput,
   CreateMemberResponse,
   MemberDto,
@@ -22,9 +23,18 @@ import { INVITE_TTL_MS, inviteLink, newInviteToken } from './invite-token';
 export const MEMBERS_ENV = Symbol('MEMBERS_ENV');
 
 type Tx = Prisma.TransactionClient;
+export type AfterCommit = (job: () => Promise<void>) => void;
 type MemberRow = Membership & { skills: { skillId: string }[] };
 
 const DEACTIVATED_MSG = 'This person was deactivated — reactivate them instead.';
+
+/**
+ * The per-org advisory transaction lock for one (lowercased) address: the first lock in the
+ * global order. `claimEmail` and the CSV import take it with the same key.
+ */
+export async function lockEmail(tx: Tx, orgId: string, email: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${orgId}:${email}`}))`;
+}
 
 /**
  * Takes the per-org advisory lock for the address (serialises concurrent claims of the same
@@ -32,7 +42,7 @@ const DEACTIVATED_MSG = 'This person was deactivated — reactivate them instead
  * BEFORE any row lock, so it never sits inside the invites -> memberships lock order.
  */
 async function claimEmail(tx: Tx, orgId: string, email: string, exceptId?: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${orgId}:${email}`}))`;
+  await lockEmail(tx, orgId, email);
   const existing = await tx.membership.findFirst({
     where: {
       organizationId: orgId,
@@ -48,6 +58,24 @@ async function claimEmail(tx: Tx, orgId: string, email: string, exceptId?: strin
       existing.status === 'ACTIVE' ? 'This person is already a member.' : DEACTIVATED_MSG,
     );
   }
+}
+
+/** A member to create; `email` is already lowercased (or null for a placeholder). */
+export interface NewMember {
+  displayName: string;
+  email: string | null;
+  accessLevel: AccessLevel;
+  skillIds: string[];
+  weeklyLimitMin?: number | null;
+  appOrigin?: string;
+}
+
+/** Set by imports only; manual writes leave it empty and behave as before. */
+export interface ImportMarks {
+  source?: 'CSV';
+  externalId?: string | null;
+  /** The org's name and time zone, read once per import instead of once per invite. */
+  orgRow?: { name: string; timezone: string };
 }
 
 export const toMemberDto = (m: MemberRow, invitePending: boolean): MemberDto => ({
@@ -100,33 +128,51 @@ export class MembersService {
     return withAfterCommit(this.prisma, async (tx, after) => {
       if (email) await claimEmail(tx, org.orgId, email);
       await lockSkills(tx, org.orgId, input.skillIds);
-      const member = await tx.membership.create({
-        data: {
-          organizationId: org.orgId,
-          displayName: input.displayName,
-          email,
-          accessLevel: input.accessLevel,
-          weeklyLimitMin: input.weeklyLimitMin ?? null,
-          skills: { create: [...new Set(input.skillIds)].map((skillId) => ({ skillId })) },
-        },
-        include: { skills: { select: { skillId: true } } },
-      });
-      await this.audit.record(tx, {
-        orgId: org.orgId,
-        actorMembershipId: org.membershipId,
-        action: 'member.created',
-        entityType: 'membership',
-        entityId: member.id,
-        metadata: {
-          accessLevel: member.accessLevel,
-          skillIds: member.skills.map((s) => s.skillId),
-          weeklyLimitMin: member.weeklyLimitMin,
-        },
-      });
-      if (!email) return { member: toMemberDto(member, false), inviteLink: null };
-      const link = await this.issueInvite(tx, after, org, member.id, email, input.appOrigin);
-      return { member: toMemberDto(member, true), inviteLink: link };
+      return this.createInTx(tx, after, org, { ...input, email });
     });
+  }
+
+  /**
+   * Writes a new member (and, with an email, its invite) inside the caller's transaction. Takes
+   * no locks: the caller holds the email advisory lock and the skill locks already. `extra`
+   * marks an import: it stores `externalId`/`source` and adds `source` to the audit metadata.
+   */
+  async createInTx(
+    tx: Tx,
+    after: AfterCommit,
+    org: OrgContext,
+    input: NewMember,
+    extra: ImportMarks = {},
+  ): Promise<CreateMemberResponse> {
+    const email = input.email;
+    const member = await tx.membership.create({
+      data: {
+        organizationId: org.orgId,
+        displayName: input.displayName,
+        email,
+        accessLevel: input.accessLevel,
+        weeklyLimitMin: input.weeklyLimitMin ?? null,
+        ...(extra.source ? { source: extra.source, externalId: extra.externalId ?? null } : {}),
+        skills: { create: [...new Set(input.skillIds)].map((skillId) => ({ skillId })) },
+      },
+      include: { skills: { select: { skillId: true } } },
+    });
+    await this.audit.record(tx, {
+      orgId: org.orgId,
+      actorMembershipId: org.membershipId,
+      action: 'member.created',
+      entityType: 'membership',
+      entityId: member.id,
+      metadata: {
+        accessLevel: member.accessLevel,
+        skillIds: member.skills.map((s) => s.skillId),
+        weeklyLimitMin: member.weeklyLimitMin,
+        ...(extra.source ? { source: extra.source } : {}),
+      },
+    });
+    if (!email) return { member: toMemberDto(member, false), inviteLink: null };
+    const link = await this.issueInvite(tx, after, org, member.id, email, input.appOrigin, extra);
+    return { member: toMemberDto(member, true), inviteLink: link };
   }
 
   async update(
@@ -266,14 +312,18 @@ export class MembersService {
     });
   }
 
-  /** Creates the invite row, audits it and queues the mail. Never logs or audits the token. */
-  private async issueInvite(
+  /**
+   * Creates the invite row, audits it and queues the mail after commit. Never logs or audits
+   * the token. The caller holds the member's locks. `extra.source` marks an import in the audit.
+   */
+  async issueInvite(
     tx: Tx,
-    after: (job: () => Promise<void>) => void,
+    after: AfterCommit,
     org: OrgContext,
     membershipId: string,
     email: string,
     appOrigin: string | undefined,
+    extra: ImportMarks = {},
   ): Promise<string> {
     const { token, tokenHash } = newInviteToken();
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
@@ -293,12 +343,14 @@ export class MembersService {
       action: 'invite.created',
       entityType: 'invite',
       entityId: invite.id,
-      metadata: { membershipId },
+      metadata: { membershipId, ...(extra.source ? { source: extra.source } : {}) },
     });
-    const orgRow = await tx.organization.findUniqueOrThrow({
-      where: { id: org.orgId },
-      select: { name: true, timezone: true },
-    });
+    const orgRow =
+      extra.orgRow ??
+      (await tx.organization.findUniqueOrThrow({
+        where: { id: org.orgId },
+        select: { name: true, timezone: true },
+      }));
     const link = inviteLink(appOrigin, this.env, token);
     const message = buildInviteMail({
       to: email,

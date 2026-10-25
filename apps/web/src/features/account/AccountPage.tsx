@@ -145,11 +145,7 @@ export function AccountPage() {
                       />
                     </div>
                     <div aria-live="polite">
-                      {error && (
-                        <p role="alert" className="mt-3 text-sm text-danger">
-                          {error}
-                        </p>
-                      )}
+                      {error && <p className="mt-3 text-sm text-danger">{error}</p>}
                     </div>
                     <div className="mt-6 flex justify-end gap-2">
                       <DialogClose asChild>

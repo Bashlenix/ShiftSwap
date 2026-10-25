@@ -16,6 +16,7 @@ export const ERROR_CODES = [
   'SKILL_IN_USE',
   'EMAIL_MISMATCH',
   'RATE_LIMITED',
+  'IMPORT_INVALID',
   'INTERNAL',
 ] as const;
 
