@@ -415,8 +415,8 @@ export class ShiftImportPlanner {
         data.startAt.getTime() === before.startAt.getTime() &&
         data.endAt.getTime() === before.endAt.getTime() &&
         data.assignedMembershipId === before.assignedMembershipId &&
-        (data.location ?? '') === (before.location ?? '') &&
-        (data.notes ?? '') === (before.notes ?? '') &&
+        (data.location ?? '') === (before.location ?? '').trim() &&
+        (data.notes ?? '') === (before.notes ?? '').trim() &&
         skillIds.length === storedSkills.size &&
         skillIds.every((id) => storedSkills.has(id));
       ops.push(

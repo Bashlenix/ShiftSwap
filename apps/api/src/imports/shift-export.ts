@@ -35,8 +35,12 @@ export function parseExportRange(from: unknown, to: unknown): { from: string; to
   return { from: f, to: t };
 }
 
-/** CSV-injection guard: a leading ' before = + - @ (the import strips exactly one). */
-export const escapeCell = (value: string): string => (/^[=+\-@]/.test(value) ? `'${value}` : value);
+/**
+ * CSV-injection guard: a leading ' before = + - @ (the import strips exactly one). A value that
+ * already starts with ' before a trigger gets another one, so `'=x` exports as `''=x`.
+ */
+export const escapeCell = (value: string): string =>
+  /^'*[=+\-@]/.test(value) ? `'${value}` : value;
 
 /** Writes shifts in the import format, so re-importing the file reports every row unchanged. */
 @Injectable()

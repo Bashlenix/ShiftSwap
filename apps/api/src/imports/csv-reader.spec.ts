@@ -86,6 +86,6 @@ describe('unescapeCell', () => {
     expect(unescapeCell("'@x")).toBe('@x');
     expect(unescapeCell("'hello")).toBe("'hello");
     expect(unescapeCell('=1')).toBe('=1');
-    expect(unescapeCell("''-x")).toBe("''-x");
+    expect(unescapeCell("''-x")).toBe("'-x"); // exports of a value that itself starts with '
   });
 });

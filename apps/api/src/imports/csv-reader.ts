@@ -18,9 +18,9 @@ const fileError = (
 
 const newlines = (s: string) => s.split('\n').length - 1;
 
-/** Undo the export's CSV-injection guard: drop one leading ' before = + - @. */
+/** Undo the export's CSV-injection guard: drop exactly one ' from the run of ' before = + - @. */
 export function unescapeCell(value: string): string {
-  return /^'[=+\-@]/.test(value) ? value.slice(1) : value;
+  return /^'+[=+\-@]/.test(value) ? value.slice(1) : value;
 }
 
 export function readCsv(text: string, columns: readonly string[]): CsvReadResult {

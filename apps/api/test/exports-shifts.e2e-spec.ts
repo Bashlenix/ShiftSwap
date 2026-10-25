@@ -240,6 +240,39 @@ describe('shift CSV export (SDD §22)', () => {
     });
   });
 
+  it('re-imports as unchanged notes that start with a quote or dash, and values with trailing spaces', async () => {
+    // Own week (2027-02-01 … 02-07) so the 8-row week above keeps its counts.
+    await shift({
+      startAt: '2027-02-01T09:00:00Z',
+      endAt: '2027-02-01T13:00:00Z',
+      externalId: 'Q-1',
+      notes: "'=x",
+    });
+    await shift({
+      startAt: '2027-02-02T09:00:00Z',
+      endAt: '2027-02-02T13:00:00Z',
+      externalId: 'Q-2',
+      notes: "'-late",
+    });
+    await shift({
+      startAt: '2027-02-03T09:00:00Z',
+      endAt: '2027-02-03T13:00:00Z',
+      externalId: 'Q-3',
+      notes: 'Bring keys ',
+      location: 'Back door ',
+    });
+    const text = await exportText('2027-02-01', '2027-02-07');
+    expect(rows(text).map((r) => r.notes)).toEqual(["''=x", "''-late", 'Bring keys ']);
+    const res = await dryRun(text);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      dryRun: true,
+      counts: { create: 0, update: 0, unchanged: 3 },
+      errors: [],
+      warnings: [],
+    });
+  });
+
   it('round-trips a shift that starts in the second 02:30 of the fall-back night', async () => {
     // Berlin 2026-10-25: 02:30 occurs at 00:30Z (+02:00) and again at 01:30Z (+01:00).
     const s = await shift({
