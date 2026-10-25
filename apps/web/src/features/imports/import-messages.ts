@@ -1,7 +1,10 @@
 import type { ImportFileCode, ImportRowCode } from '@shiftswap/shared';
 
-/** The one place that words every import problem. The server message is only a fallback. */
-export const IMPORT_MESSAGES: Record<ImportRowCode | ImportFileCode, string> = {
+/**
+ * Shared copy for the import problems that read the same everywhere. A code without copy (an
+ * unknown one, or OVERLAP, which is always a whole-row error) shows the server message instead.
+ */
+export const IMPORT_MESSAGES: Record<Exclude<ImportRowCode | ImportFileCode, 'OVERLAP'>, string> = {
   REQUIRED: 'This value is required.',
   INVALID_FORMAT: 'This value is not in the expected format.',
   TOO_LONG: 'This value is too long.',
@@ -16,7 +19,6 @@ export const IMPORT_MESSAGES: Record<ImportRowCode | ImportFileCode, string> = {
   LAST_ADMIN: 'This would remove the last admin of the organisation.',
   INVALID_TIME: "This time doesn't exist on that day (clocks change).",
   SHIFT_TOO_LONG: 'A shift can be at most 16 hours long.',
-  OVERLAP: 'This shift overlaps another shift of the same person.',
   SHIFT_DELETED: 'This shift was deleted and cannot be updated.',
   MISSING_COLUMN: 'A required column is missing from the header.',
   UNKNOWN_COLUMN: 'The header has a column we do not recognise.',
