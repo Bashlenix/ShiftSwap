@@ -1,6 +1,10 @@
 import type { INestApplication } from '@nestjs/common';
 import { createApp } from '../src/app.factory';
+import { IMPORT_TX_TIMEOUT_MS } from '../src/imports/apply-retry';
 import { MemberImportApplier } from '../src/imports/member-import.applier';
+import * as adminLocks from '../src/members/admin-locks';
+import { MembersController } from '../src/members/members.controller';
+import { MembersService } from '../src/members/members.service';
 import { MemberImportPlanner } from '../src/imports/member-import.planner';
 import { MailService } from '../src/mail/mail.service';
 import {
@@ -608,11 +612,25 @@ describe('member CSV import: apply (SDD §22)', () => {
   });
 
   it('a transaction timeout gives 422 TOO_MANY_ROWS, writes nothing and is not retried', async () => {
-    const applier = app.get(MemberImportApplier) as unknown as { timeoutMs: number };
-    const timeoutMs = applier.timeoutMs;
-    applier.timeoutMs = 300;
+    // A second app with a 300 ms transaction timeout (token IMPORT_TX_TIMEOUT_MS).
+    const slowApp = await createApp({ env: { ...process.env, IMPORT_TX_TIMEOUT_MS: '300' } });
+    await slowApp.init();
+    expect(slowApp.get(IMPORT_TX_TIMEOUT_MS)).toBe(300);
     // Sleeps inside the transaction, after the first plan, past the shortened timeout.
-    const spy = afterPlanCall(2, () => new Promise((r) => setTimeout(r, 800)));
+    const planner = slowApp.get(MemberImportPlanner);
+    const original = planner.plan.bind(planner);
+    let calls = 0;
+    const spy = jest.spyOn(planner, 'plan').mockImplementation(async (...args) => {
+      const plan = await original(...args);
+      if (++calls === 2) await new Promise((r) => setTimeout(r, 800));
+      return plan;
+    });
+    const apply = (cookie: string | undefined, body: string) =>
+      api(slowApp, cookie)
+        .post(`/api/v1/orgs/${orgId}/imports/members?dryRun=false`)
+        .set('Content-Type', 'text/csv')
+        .set('X-Forwarded-For', ip())
+        .send(body);
     try {
       const before = await snapshot();
       const res = await apply(manager.cookie, csv('TO-1,Tim Out,timeout@shiftswap.test,,,'));
@@ -631,7 +649,29 @@ describe('member CSV import: apply (SDD §22)', () => {
       expect(await snapshot()).toEqual(before);
     } finally {
       spy.mockRestore();
-      applier.timeoutMs = timeoutMs;
+      await slowApp.close();
+    }
+  });
+
+  it('gives 503 SERVICE_UNAVAILABLE after three pool-exhaustion attempts, backing off 50 ms x attempt', async () => {
+    const p2028 = Object.assign(
+      new Error('Transaction API error: Unable to start a transaction in the given time.'),
+      { code: 'P2028' },
+    );
+    const spy = jest.spyOn(ctx.prisma, '$transaction').mockRejectedValue(p2028);
+    try {
+      const t0 = Date.now();
+      const res = await apply(manager.cookie, csv(',Busy Person,,,,'));
+      const elapsed = Date.now() - t0;
+      expect(res.status).toBe(503);
+      expect(res.body.error).toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'The server is busy. Please try again.',
+      });
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(elapsed).toBeGreaterThanOrEqual(150); // 50 + 100 between the three attempts
+    } finally {
+      spy.mockRestore();
     }
   });
 
@@ -789,4 +829,86 @@ describe('member CSV import: large file', () => {
     expect(await ctx.prisma.invite.count({ where: { organizationId: orgId } })).toBe(1667);
     await waitFor(() => mailService.sent.length >= mailsBefore + 1667, 60_000);
   }, 120_000);
+});
+
+describe('member CSV import: admin rules and providers (Plan 6 Task 4)', () => {
+  let ctx: TestCtx;
+  let app: INestApplication;
+  let orgId: string;
+  let admin: { membershipId: string; cookie?: string };
+  let adminB: string;
+  let carlId: string;
+  let employeeId: string;
+  let n = 0;
+  const ip = () => `10.7.${Math.floor(n / 250)}.${n++ % 250}`;
+  const csv = (...lines: string[]) => [HEADER, ...lines].join('\n') + '\n';
+  const post = (body: string, query = '') =>
+    api(app, admin.cookie)
+      .post(`/api/v1/orgs/${orgId}/imports/members${query}`)
+      .set('Content-Type', 'text/csv')
+      .set('X-Forwarded-For', ip())
+      .send(body);
+  const ref = (id: string, name: string, level: string) => `shiftswap:${id},${name},,,,${level}`;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    app = ctx.app;
+    ({ orgId } = await makeOrg(ctx.prisma));
+    admin = await makeMember(ctx, orgId, { accessLevel: 'ADMIN', name: 'Ada A' });
+    adminB = (await makeMember(ctx, orgId, { accessLevel: 'ADMIN', name: 'Bea B' })).membershipId;
+    carlId = (await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', name: 'Carl C' }))
+      .membershipId;
+    employeeId = (await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', name: 'Eve E' }))
+      .membershipId;
+  });
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    await app?.close();
+  });
+
+  it('checks LAST_ADMIN once against the final admin set: demote both, promote Carl, any order', async () => {
+    const a = ref(admin.membershipId, 'Ada A', 'MANAGER');
+    const b = ref(adminB, 'Bea B', 'MANAGER');
+    const c = ref(carlId, 'Carl C', 'ADMIN');
+    for (const rows of [
+      [a, b, c],
+      [c, a, b],
+      [a, c, b],
+    ]) {
+      const res = await post(csv(...rows));
+      expect(res.body.errors).toEqual([]);
+    }
+  });
+
+  it('gives LAST_ADMIN on the row that empties the set when both admins are demoted', async () => {
+    const res = await post(
+      csv(ref(admin.membershipId, 'Ada A', 'MANAGER'), ref(adminB, 'Bea B', 'MANAGER')),
+    );
+    expect(res.body.errors).toEqual([
+      { row: 3, column: 'access_level', code: 'LAST_ADMIN', message: expect.any(String) },
+    ]);
+  });
+
+  it('takes the admin locks only when a planned level differs from the stored one', async () => {
+    const spy = jest.spyOn(adminLocks, 'lockMembersAndAdmins');
+    const lastFlag = () => spy.mock.calls.at(-1)?.[3];
+    const same = await post(
+      csv(ref(employeeId, 'Eve Renamed', 'EMPLOYEE'), ref(admin.membershipId, 'Ada A', 'ADMIN')),
+      '?dryRun=false',
+    );
+    expect(same.status).toBe(200);
+    expect(lastFlag()).toBe(false);
+    const changed = await post(csv(ref(employeeId, 'Eve Renamed', 'MANAGER')), '?dryRun=false');
+    expect(changed.status).toBe(200);
+    expect(lastFlag()).toBe(true);
+  });
+
+  it('shares ONE MembersService between the members controller and the import applier', () => {
+    const controller = app.get(MembersController, { strict: false }) as unknown as {
+      members: unknown;
+    };
+    const applier = app.get(MemberImportApplier) as unknown as { members: unknown };
+    expect(controller.members).toBeInstanceOf(MembersService);
+    expect(applier.members).toBe(controller.members);
+  });
 });

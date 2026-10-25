@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ImportResultDto } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
 import { withAfterCommit } from '../common/after-commit';
@@ -13,7 +13,17 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { shareLockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { isExternalIdRace, isTxConflict, isTxTimeout, tooLargeToApply } from './apply-retry';
+import {
+  busyError,
+  IMPORT_TX_TIMEOUT_MS,
+  isExternalIdRace,
+  isTxConflict,
+  isTxStartTimeout,
+  isTxTimeout,
+  retryBackoffMs,
+  sleep,
+  tooLargeToApply,
+} from './apply-retry';
 import type { CsvRow } from './csv-reader';
 import {
   MemberImportPlanner,
@@ -22,7 +32,6 @@ import {
   type MemberPlan,
 } from './member-import.planner';
 
-const APPLY_TIMEOUT_MS = 60_000;
 const MAX_ATTEMPTS = 3;
 const CSV = { source: 'CSV' } as const;
 
@@ -30,7 +39,7 @@ const CSV = { source: 'CSV' } as const;
 interface LockSet {
   emails: string[];
   membershipIds: string[];
-  /** All ACTIVE admins too: some update may change an access level. */
+  /** All ACTIVE admins too: some update changes an access level. */
   admins: boolean;
   skillIds: string[];
 }
@@ -49,10 +58,9 @@ type UpdateOp = Extract<MemberOp, { kind: 'update' }>;
 @Injectable()
 export class MemberImportApplier {
   private readonly logger = new Logger(MemberImportApplier.name);
-  /** Transaction timeout; a field so a test can shorten it. */
-  timeoutMs = APPLY_TIMEOUT_MS;
 
   constructor(
+    @Inject(IMPORT_TX_TIMEOUT_MS) private readonly timeoutMs: number,
     private readonly prisma: PrismaService,
     private readonly planner: MemberImportPlanner,
     private readonly members: MembersService,
@@ -80,8 +88,11 @@ export class MemberImportApplier {
         // Retry when the data moved under us; the rolled-back attempt wrote and sent nothing.
         if (!(e instanceof LocksChanged) && !isExternalIdRace(e) && !isTxConflict(e)) throw e;
         if (attempt >= MAX_ATTEMPTS) {
+          // No pooled connection for the transaction: the server is busy, nobody changed data.
+          if (isTxStartTimeout(e)) throw busyError();
           throw new DomainError('VERSION_CONFLICT', 'Members were changed by someone else');
         }
+        await sleep(retryBackoffMs(attempt));
       }
     }
   }
@@ -225,7 +236,7 @@ function needs(plan: MemberPlan): LockSet {
       ...updates.flatMap((o) => (o.setEmail ? [o.setEmail] : [])),
     ],
     membershipIds: [...new Set(updates.map((o) => o.membershipId))].sort(),
-    admins: updates.some((o) => o.data.accessLevel !== null),
+    admins: updates.some((o) => o.levelChanged),
     skillIds: [...new Set(writes.flatMap((o) => o.data.skillIds))],
   };
 }

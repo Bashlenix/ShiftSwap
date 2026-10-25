@@ -1,18 +1,28 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ImportResultDto } from '@shiftswap/shared';
 import { DomainError } from '../common/domain-error';
+import { sameSet } from '../common/same-set';
 import { lockMembersAndAdmins } from '../members/admin-locks';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import { ShiftsService } from '../shifts/shifts.service';
 import { shareLockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { isExternalIdRace, isTxConflict, isTxTimeout, tooLargeToApply } from './apply-retry';
+import {
+  busyError,
+  IMPORT_TX_TIMEOUT_MS,
+  isExternalIdRace,
+  isTxConflict,
+  isTxStartTimeout,
+  isTxTimeout,
+  retryBackoffMs,
+  sleep,
+  tooLargeToApply,
+} from './apply-retry';
 import type { CsvRow } from './csv-reader';
 import type { Db } from './member-import.planner';
 import { ShiftImportPlanner, type ShiftOp, type ShiftPlan } from './shift-import.planner';
 
-const APPLY_TIMEOUT_MS = 60_000;
 const MAX_ATTEMPTS = 3;
 const CSV = { source: 'CSV' } as const;
 
@@ -43,10 +53,9 @@ class LocksChanged extends Error {}
 @Injectable()
 export class ShiftImportApplier {
   private readonly logger = new Logger(ShiftImportApplier.name);
-  /** Transaction timeout; a field so a test can shorten it. */
-  timeoutMs = APPLY_TIMEOUT_MS;
 
   constructor(
+    @Inject(IMPORT_TX_TIMEOUT_MS) private readonly timeoutMs: number,
     private readonly prisma: PrismaService,
     private readonly planner: ShiftImportPlanner,
     private readonly shifts: ShiftsService,
@@ -67,8 +76,11 @@ export class ShiftImportApplier {
         // Retry when the data moved under us; the rolled-back attempt wrote nothing.
         if (!(e instanceof LocksChanged) && !isExternalIdRace(e) && !isTxConflict(e)) throw e;
         if (attempt >= MAX_ATTEMPTS) {
+          // No pooled connection for the transaction: the server is busy, nobody changed data.
+          if (isTxStartTimeout(e)) throw busyError();
           throw new DomainError('VERSION_CONFLICT', 'Shifts were changed by someone else');
         }
+        await sleep(retryBackoffMs(attempt));
       }
     }
   }
@@ -174,9 +186,4 @@ function covers(locked: LockSet, want: LockSet): boolean {
     has(locked.membershipIds, want.membershipIds) &&
     has(locked.skillIds, want.skillIds)
   );
-}
-
-function sameSet(a: string[], b: string[]): boolean {
-  const set = new Set(a);
-  return set.size === new Set(b).size && b.every((x) => set.has(x));
 }

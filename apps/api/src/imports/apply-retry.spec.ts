@@ -1,4 +1,4 @@
-import { isTxConflict, isTxTimeout } from './apply-retry';
+import { isTxConflict, isTxTimeout, retryBackoffMs, busyError } from './apply-retry';
 
 const p2028 = (message: string) => Object.assign(new Error(message), { code: 'P2028' });
 
@@ -27,5 +27,19 @@ describe('apply-retry classification', () => {
     expect(isTxConflict({ code: 'P2034' })).toBe(true);
     expect(isTxConflict(new Error('deadlock detected'))).toBe(true);
     expect(isTxConflict(new Error('boom'))).toBe(false);
+  });
+
+  it('treats a start-timeout message without code P2028 as an ordinary error', () => {
+    expect(isTxConflict(new Error(START))).toBe(false);
+  });
+
+  it('backs off 50 ms times the attempt', () => {
+    expect([1, 2, 3].map(retryBackoffMs)).toEqual([50, 100, 150]);
+  });
+
+  it('gives 503 SERVICE_UNAVAILABLE for pool exhaustion', () => {
+    const e = busyError();
+    expect(e.code).toBe('SERVICE_UNAVAILABLE');
+    expect(e.message).toBe('The server is busy. Please try again.');
   });
 });

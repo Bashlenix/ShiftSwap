@@ -30,8 +30,18 @@ export interface MemberData {
 
 export type MemberOp =
   | { kind: 'create'; line: number; data: MemberData & { accessLevel: AccessLevel } }
-  /** `setEmail`: the member has no email and no login; set it and issue an invite. */
-  | { kind: 'update'; line: number; membershipId: string; data: MemberData; setEmail?: string }
+  /**
+   * `setEmail`: the member has no email and no login; set it and issue an invite.
+   * `levelChanged`: the planned access level differs from the stored one (needs the admin locks).
+   */
+  | {
+      kind: 'update';
+      line: number;
+      membershipId: string;
+      data: MemberData;
+      levelChanged: boolean;
+      setEmail?: string;
+    }
   | { kind: 'unchanged'; line: number; membershipId: string };
 
 export interface MemberPlan {
@@ -230,7 +240,10 @@ export class MemberImportPlanner {
       }
     }
     const takenNames = new Set(sameName.map((m) => m.displayName.toLowerCase()));
-    let activeAdmins = admins.length;
+    // The admin set after all rows. LAST_ADMIN is checked once at the end, so the row order in
+    // the file does not matter (demote A and promote C passes either way).
+    const adminSet = new Set(admins.map((a) => a.id));
+    let lastDemotionLine = 0;
 
     // 3. Row rules against the org and the rest of the file.
     const ops: MemberOp[] = [];
@@ -288,7 +301,7 @@ export class MemberImportPlanner {
           });
         }
         if (ok()) {
-          if (level === 'ADMIN') activeAdmins++;
+          if (level === 'ADMIN') adminSet.add(`new:${line}`);
           ops.push({
             kind: 'create',
             line,
@@ -342,13 +355,12 @@ export class MemberImportPlanner {
           );
         } else if (target.accessLevel === 'ADMIN') {
           // Demotion: the member is an active admin (status checked above).
-          if (activeAdmins <= 1) {
-            err(line, 'access_level', 'LAST_ADMIN', 'The last admin cannot be demoted.');
-          } else if (ok()) {
-            activeAdmins--;
+          if (ok()) {
+            adminSet.delete(target.id);
+            lastDemotionLine = line;
           }
         } else if (level === 'ADMIN' && ok()) {
-          activeAdmins++;
+          adminSet.add(target.id);
         }
       }
       if (!ok()) continue;
@@ -369,9 +381,17 @@ export class MemberImportPlanner {
           line,
           membershipId: target.id,
           data: { ...toData(p, skillIds), externalId: null },
+          levelChanged: level !== target.accessLevel,
           ...(setEmail ? { setEmail } : {}),
         });
       }
+    }
+
+    // An empty final set means every admin was demoted; the last demotion emptied it.
+    if (adminSet.size === 0 && lastDemotionLine > 0) {
+      err(lastDemotionLine, 'access_level', 'LAST_ADMIN', 'The last admin cannot be demoted.');
+      const at = ops.findIndex((o) => o.line === lastDemotionLine);
+      if (at >= 0) ops.splice(at, 1);
     }
 
     errors.sort((a, b) => a.row - b.row);
