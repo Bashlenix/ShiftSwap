@@ -78,6 +78,33 @@ describe('readCsv', () => {
   });
 });
 
+describe('readCsv blank rows', () => {
+  it('skips rows whose cells are all blank (Excel trailing separators), keeping line numbers', () => {
+    const comma = readCsv(
+      'external_id,display_name,email\nA1,Jo,\n,,\n   ,  ,\nA2,Al,\n,,\n,,\n',
+      COLS,
+    );
+    const semi = readCsv(
+      'external_id;display_name;email\r\nA1;Jo;\r\n;;\r\n  \r\nA2;Al;\r\n;;\r\n;;\r\n',
+      COLS,
+    );
+    for (const r of [comma, semi]) {
+      expect(r.errors).toEqual([]);
+      expect(r.rows.map((x) => [x.line, x.values.external_id])).toEqual([
+        [2, 'A1'],
+        [5, 'A2'],
+      ]);
+    }
+  });
+
+  it('does not count blank rows toward the row limit', () => {
+    const body = 'external_id,display_name,email\nA1,Jo,\n' + ',,\n'.repeat(6000);
+    const r = readCsv(body, COLS);
+    expect(r.errors).toEqual([]);
+    expect(r.rows).toHaveLength(1);
+  });
+});
+
 describe('unescapeCell', () => {
   it('strips one quote only before = + - @', () => {
     expect(unescapeCell("'-late")).toBe('-late');

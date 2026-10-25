@@ -58,7 +58,7 @@ export function readCsv(text: string, columns: readonly string[]): CsvReadResult
     };
   }
 
-  const [head, ...data] = records;
+  const [head, ...allData] = records;
   const header = head.record.map((h) => h.trim().toLowerCase());
   const errors: ImportRowError[] = [];
   for (const col of columns) {
@@ -77,6 +77,9 @@ export function readCsv(text: string, columns: readonly string[]): CsvReadResult
     }
   });
   if (errors.length > 0) return { rows: [], listSeparator, errors };
+  // Excel pads files with rows of bare separators: not errors, not counted, lines unchanged.
+  const isBlank = (r: { record: string[] }) => r.record.every((c) => c.trim() === '');
+  const data = allData.filter((r) => !isBlank(r));
   if (data.length > IMPORT_MAX_ROWS) {
     return {
       rows: [],
@@ -87,10 +90,11 @@ export function readCsv(text: string, columns: readonly string[]): CsvReadResult
 
   const rows: CsvRow[] = [];
   let consumed = newlines(head.raw); // newlines up to the end of the header
-  for (const { record, raw } of data) {
+  for (const { record, raw } of allData) {
     const leading = /^\n*/.exec(raw)![0].length;
     const line = 1 + consumed + leading;
     consumed += newlines(raw);
+    if (isBlank({ record })) continue;
     if (record.length !== header.length) {
       errors.push({
         row: line,
