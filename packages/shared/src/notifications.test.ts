@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { EMAIL_NOTIFICATION_TYPES, NOTIFICATION_TYPES, notificationPath } from './notifications';
+import {
+  EMAIL_NOTIFICATION_TYPES,
+  NOTIFICATION_TYPES,
+  notificationPath,
+  type NotificationDto,
+  type NotificationNames,
+} from './notifications';
 
 describe('NOTIFICATION_TYPES', () => {
   it('matches the database enum', () => {
@@ -55,5 +61,24 @@ describe('notificationPath', () => {
     expect(notificationPath('o1', { type: 'MEMBER_DEACTIVATED', payload: {} })).toBe(
       '/orgs/o1/notifications',
     );
+  });
+});
+
+describe('NotificationDto names', () => {
+  it('types people IDs on the payload and a names map on the dto', () => {
+    const dto: NotificationDto = {
+      id: 'n1',
+      type: 'ACCEPTANCE_RECEIVED',
+      payload: {
+        actorMembershipId: 'a',
+        ownerMembershipId: 'b',
+        selectedMembershipId: 'c',
+        subjectMembershipId: 'd',
+      },
+      names: { actor: 'A', owner: 'B', selected: 'C', subject: 'D' } satisfies NotificationNames,
+      readAt: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(Object.keys(dto.names)).toEqual(['actor', 'owner', 'selected', 'subject']);
   });
 });

@@ -644,7 +644,7 @@ export class OffersService {
           { role: 'notSelected', ids: notSelectedRows.map((a) => a.membershipId) },
         ],
         'OFFER_APPROVED',
-        offerPayload(offer, shift),
+        { ...offerPayload(offer, shift), selectedMembershipId: acceptance.membershipId },
         org.membershipId,
       );
       return { ok: true as const };
@@ -723,7 +723,12 @@ export class OffersService {
   async notifyCreated(
     tx: Tx,
     org: OrgContext,
-    offer: { id: string; kind: 'GIVE_AWAY' | 'OPEN_SHIFT'; shiftId: string },
+    offer: {
+      id: string;
+      kind: 'GIVE_AWAY' | 'OPEN_SHIFT';
+      shiftId: string;
+      originalOwnerMembershipId?: string | null;
+    },
     shift: Parameters<typeof EligibilityLoader.toTargetShift>[0],
   ): Promise<void> {
     const target = EligibilityLoader.toTargetShift(shift);

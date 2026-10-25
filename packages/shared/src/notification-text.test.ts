@@ -6,6 +6,7 @@ const T = 'Sat 24 Oct, 10:00–18:00';
 const n = (type: NotificationType, role?: string): NotificationDto => ({
   id: 'n1',
   type,
+  names: {},
   readAt: null,
   createdAt: '2026-10-20T10:00:00Z',
   payload: {

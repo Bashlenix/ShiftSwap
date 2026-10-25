@@ -8,6 +8,7 @@ import {
 import { DomainError } from '../common/domain-error';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { namesFor, resolveNames } from './notification-names';
 
 type Tx = Prisma.TransactionClient;
 type Role = NonNullable<NotificationPayload['role']>;
@@ -126,7 +127,10 @@ export class NotificationsService {
         organizationId: orgId,
         recipientMembershipId: m.id,
         type,
-        payload: byRecipient.get(m.id) as Prisma.InputJsonObject,
+        payload: {
+          ...byRecipient.get(m.id),
+          ...(actorMembershipId ? { actorMembershipId } : {}),
+        } as Prisma.InputJsonObject,
         emailDispatchedAt,
       })),
     });
@@ -158,11 +162,14 @@ export class NotificationsService {
     });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
+    const payloads = page.map((n) => n.payload as NotificationPayload);
+    const resolved = await resolveNames(this.prisma, orgId, payloads);
     return {
-      items: page.map((n) => ({
+      items: page.map((n, i) => ({
         id: n.id,
         type: n.type,
-        payload: n.payload as NotificationPayload,
+        payload: payloads[i],
+        names: namesFor(payloads[i], resolved),
         readAt: n.readAt?.toISOString() ?? null,
         createdAt: n.createdAt.toISOString(),
       })),

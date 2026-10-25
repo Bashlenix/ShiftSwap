@@ -256,7 +256,7 @@ export class DeactivationService {
       org.orgId,
       await this.notifications.managerIds(tx, org.orgId),
       'MEMBER_DEACTIVATED',
-      {},
+      { subjectMembershipId: membershipId },
       org.membershipId,
     );
     return counts;

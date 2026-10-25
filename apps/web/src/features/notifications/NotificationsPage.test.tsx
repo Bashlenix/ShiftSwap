@@ -16,6 +16,7 @@ vi.mock('../../lib/api', async (orig) => ({
 const item = (id: string, over: Partial<NotificationDto> = {}): NotificationDto => ({
   id,
   type: 'OFFER_CREATED',
+  names: {},
   readAt: null,
   createdAt: '2026-10-20T10:00:00Z',
   payload: {
