@@ -5,14 +5,14 @@ export const IMPORT_MESSAGES: Record<ImportRowCode | ImportFileCode, string> = {
   REQUIRED: 'This value is required.',
   INVALID_FORMAT: 'This value is not in the expected format.',
   TOO_LONG: 'This value is too long.',
-  DUPLICATE_IN_FILE: 'This ID appears more than once in the file.',
+  DUPLICATE_IN_FILE: 'This value appears more than once in the file.',
   UNKNOWN_SKILL: "This skill doesn't exist in your organisation.",
   UNKNOWN_ASSIGNEE: 'No member has this ID.',
   ASSIGNEE_DEACTIVATED: 'This member is deactivated and cannot be assigned.',
   MEMBER_DEACTIVATED: 'This member is deactivated and cannot be changed.',
   EMAIL_TAKEN: 'This email already belongs to another member.',
   EMAIL_CHANGE_NOT_ALLOWED: "A member's email cannot be changed by import.",
-  ACCESS_LEVEL_FORBIDDEN: 'Only an admin can set or change the admin access level.',
+  ACCESS_LEVEL_FORBIDDEN: 'Only an admin can set or change access levels.',
   LAST_ADMIN: 'This would remove the last admin of the organisation.',
   INVALID_TIME: "This time doesn't exist on that day (clocks change).",
   SHIFT_TOO_LONG: 'A shift can be at most 16 hours long.',
@@ -35,5 +35,17 @@ const lookup = (
   { code, message }: { code: string; message: string },
 ) => (Object.hasOwn(map, code) ? map[code] : message);
 
-export const importMessage = (e: { code: string; message: string }) => lookup(IMPORT_MESSAGES, e);
+/**
+ * INVALID_FORMAT and whole-row errors (column null, row > 0) vary too much for one sentence:
+ * the server message says exactly what is wrong. File errors (row 0) keep the shared copy.
+ */
+export const importMessage = (e: {
+  code: string;
+  message: string;
+  row?: number;
+  column?: string | null;
+}) => {
+  const wholeRow = e.column === null && (e.row ?? 0) > 0;
+  return e.code === 'INVALID_FORMAT' || wholeRow ? e.message : lookup(IMPORT_MESSAGES, e);
+};
 export const warningMessage = (w: { code: string; message: string }) => lookup(WARNING_MESSAGES, w);

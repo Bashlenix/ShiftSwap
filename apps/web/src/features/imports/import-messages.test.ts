@@ -15,6 +15,49 @@ describe('import messages', () => {
     expect(importMessage({ code: 'OVERLAP', message: 'ignored' })).toBe(IMPORT_MESSAGES.OVERLAP);
   });
 
+  it('words the admin-only and duplicate codes for both member and shift files', () => {
+    expect(IMPORT_MESSAGES.ACCESS_LEVEL_FORBIDDEN).toBe(
+      'Only an admin can set or change access levels.',
+    );
+    expect(IMPORT_MESSAGES.DUPLICATE_IN_FILE).toBe(
+      'This value appears more than once in the file.',
+    );
+  });
+
+  it('shows the more specific server message for INVALID_FORMAT and whole-row errors', () => {
+    expect(
+      importMessage({
+        row: 4,
+        column: 'start',
+        code: 'INVALID_FORMAT',
+        message: 'Use the format HH:mm.',
+      }),
+    ).toBe('Use the format HH:mm.');
+    expect(
+      importMessage({
+        row: 7,
+        column: null,
+        code: 'INVALID_FORMAT',
+        message: 'Expected 8 cells but found 5.',
+      }),
+    ).toBe('Expected 8 cells but found 5.');
+    expect(
+      importMessage({
+        row: 9,
+        column: null,
+        code: 'OVERLAP',
+        message: 'Overlaps the shift on row 3.',
+      }),
+    ).toBe('Overlaps the shift on row 3.');
+    // A column-level error keeps the shared copy; so does a file-level error (row 0).
+    expect(importMessage({ row: 2, column: 'date', code: 'REQUIRED', message: 'x' })).toBe(
+      IMPORT_MESSAGES.REQUIRED,
+    );
+    expect(importMessage({ row: 0, column: null, code: 'NO_HEADER', message: 'x' })).toBe(
+      IMPORT_MESSAGES.NO_HEADER,
+    );
+  });
+
   it('words the duplicate warning and falls back for unknown warnings', () => {
     expect(warningMessage({ code: 'POSSIBLE_DUPLICATE', message: 'x' })).toMatch(/duplicate/i);
     expect(warningMessage({ code: 'OTHER', message: 'Server warning' })).toBe('Server warning');
