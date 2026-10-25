@@ -44,6 +44,10 @@ test("Tom approves Lukas for Anna's give-away", async ({ page }) => {
 
   await expectNoSeriousAxeViolations(page);
 
+  // Empty the inbox first, so a stale mail cannot satisfy the check below (via the web proxy).
+  const cleared = await page.request.delete('/mailpit/api/v1/messages');
+  expect(cleared.ok()).toBe(true);
+
   await detail.getByRole('button', { name: 'Approve Lukas Wolf' }).click();
   await expect(page.getByText('Approved Lukas Wolf.')).toBeVisible();
   await expect(detail.getByText(/^\W*Approved$/)).toBeVisible();
