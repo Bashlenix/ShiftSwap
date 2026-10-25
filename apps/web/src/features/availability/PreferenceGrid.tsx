@@ -106,14 +106,23 @@ export function PreferenceGrid() {
         Preferences only affect ranking. To block a time, add unavailability above.
       </p>
       {query.isPending && <p>Loading…</p>}
-      {query.isError && <p role="alert">Could not load your preferences. Please try again.</p>}
+      {query.isError && (
+        <div className="flex flex-col items-start gap-2">
+          <p role="alert">Could not load your preferences. Please try again.</p>
+          <Button type="button" variant="outline" onClick={() => void query.refetch()}>
+            Try again
+          </Button>
+        </div>
+      )}
       {query.data && (
         <div className="sm:rounded-card sm:border sm:border-slate-200 sm:bg-surface sm:px-4 sm:py-2 sm:shadow-soft">
           <table className="w-full table-fixed border-collapse text-left text-xs tracking-tight">
             <caption className="sr-only">Weekly shift preferences</caption>
             <thead>
               <tr className="border-b border-slate-300 bg-slate-50">
-                <td className="w-[70px] p-0" />
+                <th scope="col" className="w-[70px] p-0">
+                  <span className="sr-only">Day</span>
+                </th>
                 {PREFERENCE_SLOTS.map((slot) => (
                   <th key={slot} scope="col" className="px-0.5 py-1.5 leading-tight font-semibold">
                     {SLOT_HEADERS[slot]}

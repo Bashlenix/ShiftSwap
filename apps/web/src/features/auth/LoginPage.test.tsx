@@ -41,6 +41,16 @@ describe('LoginPage', () => {
     expect(signInEmail).not.toHaveBeenCalled();
   });
 
+  it('shows the wordmark above the card below md only, with a single h1', () => {
+    renderLogin();
+    const mobile = screen.getByTestId('mobile-wordmark');
+    expect(mobile).toHaveClass('md:hidden');
+    expect(mobile).toHaveTextContent('ShiftSwap');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    const card = screen.getByRole('heading', { name: 'Log in to ShiftSwap' });
+    expect(mobile.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows one generic message on 401', async () => {
     signInEmail.mockResolvedValue({ error: { status: 401 } });
     renderLogin();

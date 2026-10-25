@@ -43,6 +43,23 @@ describe('PreferenceGrid', () => {
     expect(apiFetch).toHaveBeenCalledWith(PATH);
   });
 
+  it('the corner cell is a column header reading "Day"', async () => {
+    renderWithOrg(<PreferenceGrid />);
+    await screen.findByRole('group', { name: 'Monday morning' });
+    expect(screen.getByRole('columnheader', { name: 'Day' })).toBeInTheDocument();
+  });
+
+  it('a load error offers "Try again", which refetches', async () => {
+    apiFetch.mockReset();
+    apiFetch.mockRejectedValueOnce(new Error('offline'));
+    apiFetch.mockResolvedValue({ entries: [] });
+    renderWithOrg(<PreferenceGrid />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your preferences');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('group', { name: 'Monday morning' })).toBeInTheDocument();
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+  });
+
   it('selects from the server and defaults absent cells to Neutral', async () => {
     renderWithOrg(<PreferenceGrid />);
     await screen.findByRole('group', { name: 'Tuesday afternoon' });

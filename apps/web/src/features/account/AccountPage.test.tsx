@@ -117,7 +117,7 @@ describe('AccountPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
     await waitFor(() => expect(refreshSession).toHaveBeenCalled());
     expect(router.state.location.pathname).toBe('/login');
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.querySelector('[aria-live="polite"] p')).toBeNull();
   });
 
   it('names the organisations on LAST_ADMIN', async () => {
@@ -130,9 +130,12 @@ describe('AccountPage', () => {
     await openDialog();
     await userEvent.type(screen.getByLabelText('Type DELETE to confirm'), 'DELETE');
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    const message = await screen.findByText(
       'You are the last admin of Café Lindenhof, Bäckerei Sonne. Make another member an admin first.',
     );
+    // The polite live region announces it; a nested role="alert" would announce it twice.
+    expect(message.closest('[aria-live="polite"]')).not.toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('sends one request on a double click', async () => {
@@ -170,7 +173,7 @@ describe('AccountPage', () => {
         error: { code: 'LAST_ADMIN', message: 'x', details: { organizationIds: ['o1'] } },
       }),
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent('last admin of Café Lindenhof');
+    expect(await screen.findByText(/last admin of Café Lindenhof/)).toBeVisible();
   });
 
   it('does not close on an overlay click', async () => {
