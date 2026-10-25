@@ -8,6 +8,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { SessionGuard } from '../auth/session.guard';
 import { ZodBody } from '../common/zod-body.pipe';
+import { lockMembership } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Prisma } from '../generated/prisma/client';
 import { Org, type OrgContext } from '../tenancy/org-context.decorator';
@@ -51,6 +52,8 @@ export class PreferencesController {
     @Body(ZodBody(preferenceGridSchema)) body: PreferenceGridDto,
   ): Promise<PreferenceGridDto> {
     return this.prisma.$transaction(async (tx) => {
+      // Serialises same-member saves (delete + insert would race on the unique key).
+      await lockMembership(tx, org.orgId, org.membershipId);
       const before = await read(tx, org);
       await tx.preference.deleteMany({
         where: { organizationId: org.orgId, membershipId: org.membershipId },

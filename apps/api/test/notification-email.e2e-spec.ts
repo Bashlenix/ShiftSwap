@@ -157,6 +157,22 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
     expect(mail.sent.filter((s) => s.subject === subject)).toEqual([]);
   });
 
+  it('the claim never takes a MEMBER_DEACTIVATED row, even an undispatched one', async () => {
+    const target = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE' });
+    const row = await ctx.prisma.notification.create({
+      data: {
+        organizationId: orgId,
+        recipientMembershipId: target.membershipId,
+        type: 'MEMBER_DEACTIVATED',
+        payload: {},
+      },
+    });
+    await mailer.dispatchPending();
+    const after = await ctx.prisma.notification.findUniqueOrThrow({ where: { id: row.id } });
+    expect(after.emailDispatchedAt).toBeNull();
+    await ctx.prisma.notification.delete({ where: { id: row.id } });
+  });
+
   it('recipient deactivated or deleted before dispatch: no email, row still marked dispatched', async () => {
     const gone = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', skillNames: ['Bar'] });
     const deleted = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', skillNames: ['Bar'] });

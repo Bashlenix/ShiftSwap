@@ -12,8 +12,8 @@ import { ShiftImportPlanner } from './shift-import.planner';
 /**
  * CSV import/export (SDD §22). The throttler options and storage come from the global
  * ThrottlerModule (InvitesModule); `@Throttle` on the controller sets the 10/min limit.
- * MembersService is stateless and provided here with the app env (as AccountModule does with
- * DeactivationService), because MembersModule is a dynamic module registered with that env.
+ * MembersService is stateless and provided here with the app env, because MembersModule is a
+ * dynamic module registered with that env (it cannot be imported a second time).
  */
 @Module({})
 export class ImportsModule {

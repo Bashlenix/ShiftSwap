@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import { RetentionService } from '../src/retention/retention.service';
+import { RetentionError, RetentionService } from '../src/retention/retention.service';
 import { createTestApp, makeMember, makeOrg, type TestCtx } from './helpers/test-app';
 
 describe('retention purge (SDD §27)', () => {
@@ -202,5 +202,38 @@ describe('retention purge (SDD §27)', () => {
     expect(await ctx.prisma.auditLog.count({ where: { id: audit.id } })).toBe(0);
     expect(await ctx.prisma.notification.count({ where: { id: notif.id } })).toBe(0);
     expect(await ctx.prisma.unavailability.count({ where: { id: unavail.id } })).toBe(0);
+  });
+
+  it('counts a batch only after its transaction commits', async () => {
+    const { orgId } = await makeOrg(ctx.prisma);
+    const m = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', withLogin: false });
+    const other = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', withLogin: false });
+    await seedShift(orgId, m.membershipId, other.membershipId, before(shiftCutoff));
+    const real = ctx.prisma.$transaction.bind(ctx.prisma) as (
+      fn: (tx: unknown) => Promise<unknown>,
+    ) => Promise<unknown>;
+    // The batch's work runs, then the transaction rolls back.
+    const spy = jest.spyOn(ctx.prisma, '$transaction').mockImplementationOnce((async (
+      fn: (tx: unknown) => Promise<unknown>,
+    ) =>
+      real(async (tx) => {
+        await fn(tx);
+        throw new Error('rolled back');
+      })) as never);
+    let thrown: unknown;
+    try {
+      await retention.purge(now);
+    } catch (err) {
+      thrown = err;
+    }
+    spy.mockRestore();
+    expect(thrown).toBeInstanceOf(RetentionError);
+    expect((thrown as RetentionError).counts).toMatchObject({
+      shifts: 0,
+      offers: 0,
+      acceptances: 0,
+    });
+    // Leave no old shift behind for later runs.
+    await retention.purge(now);
   });
 });

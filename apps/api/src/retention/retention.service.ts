@@ -72,13 +72,17 @@ export class RetentionService {
         });
         if (batch.length === 0) break;
         const ids = batch.map((s) => s.id);
-        await this.prisma.$transaction(async (tx) => {
-          counts.acceptances += (
+        // Counted only once the transaction has committed.
+        const deleted = await this.prisma.$transaction(async (tx) => ({
+          acceptances: (
             await tx.acceptance.deleteMany({ where: { offer: { shiftId: { in: ids } } } })
-          ).count;
-          counts.offers += (await tx.offer.deleteMany({ where: { shiftId: { in: ids } } })).count;
-          counts.shifts += (await tx.shift.deleteMany({ where: { id: { in: ids } } })).count;
-        });
+          ).count,
+          offers: (await tx.offer.deleteMany({ where: { shiftId: { in: ids } } })).count,
+          shifts: (await tx.shift.deleteMany({ where: { id: { in: ids } } })).count,
+        }));
+        counts.acceptances += deleted.acceptances;
+        counts.offers += deleted.offers;
+        counts.shifts += deleted.shifts;
         if (batch.length < SHIFT_BATCH) break;
       }
     });
