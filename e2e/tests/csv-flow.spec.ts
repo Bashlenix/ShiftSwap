@@ -100,7 +100,7 @@ test('Tom sees OVERLAP for an overlapping row, fixes the file and imports it', a
   });
   await shifts.getByRole('button', { name: 'Check file' }).click();
   const problems = shifts.getByRole('table', { name: 'Problems in this file' });
-  const row = problems.getByRole('row').filter({ hasText: 'This shift overlaps another shift' });
+  const row = problems.getByRole('row').filter({ hasText: 'already has a shift at this time' });
   await expect(row).toHaveCount(1);
   // Line 3 is the second data row (the header is line 1).
   await expect(row.getByRole('cell').first()).toHaveText('3');
