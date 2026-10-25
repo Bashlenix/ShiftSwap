@@ -23,13 +23,30 @@ export function unescapeCell(value: string): string {
   return /^'+[=+\-@]/.test(value) ? value.slice(1) : value;
 }
 
+/** `\r\n` and lone `\r` between records become `\n`; quoted cells keep their bytes. */
+function normaliseRecordEnds(text: string): string {
+  let out = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') quoted = !quoted;
+    if (!quoted && c === '\r') {
+      if (text[i + 1] === '\n') i++;
+      out += '\n';
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 export function readCsv(text: string, columns: readonly string[]): CsvReadResult {
-  const body = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const firstLine = body.split(/\r?\n/).find((l) => l.trim() !== '');
+  const body = normaliseRecordEnds(text.replace(/^\uFEFF/, ''));
+  const firstLine = body.split('\n').find((l) => l.trim() !== '');
   if (firstLine === undefined) {
     return {
       rows: [],
-      listSeparator: '|',
+      listSeparator: ';',
       errors: [fileError('NO_HEADER', 'The file has no header row.')],
     };
   }
