@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { notificationPath, type NotificationDto } from '@shiftswap/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -180,7 +180,9 @@ describe('NotificationsPage', () => {
       apiSend.mockRejectedValue(new Error('boom'));
       renderWithOrg(<NotificationsPage />);
       await userEvent.click(await screen.findByRole('button', { name: `Mark as read: ${TEXT}` }));
-      expect(await screen.findByRole('alert')).toBeVisible();
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Something went wrong. Please try again.',
+      );
       expect(screen.getByRole('button', { name: `Mark as read: ${TEXT}` })).toBeEnabled();
       expect(screen.getByText('New')).toBeVisible();
       expect(screen.queryByText('Marked as read.')).toBeNull();
@@ -192,9 +194,16 @@ describe('NotificationsPage', () => {
       apiSend.mockReturnValue(new Promise<void>((r) => (release = r)));
       renderWithOrg(<NotificationsPage />);
       const button = await screen.findByRole('button', { name: `Mark as read: ${TEXT}` });
-      await userEvent.dblClick(button);
+      // Both clicks hit the same node before React re-renders, so only the ref guard can stop #2.
+      act(() => {
+        fireEvent.click(button);
+        fireEvent.click(button);
+      });
       expect(apiSend).toHaveBeenCalledTimes(1);
-      release();
+      // Optimistic state while the request is pending.
+      expect(screen.getByText('Marked as read.')).toBeVisible();
+      expect(screen.queryByText('New')).toBeNull();
+      await act(async () => release());
     });
 
     it('renders a hostile display name as literal text', async () => {
