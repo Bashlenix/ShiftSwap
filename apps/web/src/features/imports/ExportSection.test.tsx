@@ -11,12 +11,15 @@ vi.mock('../../lib/api', async (orig) => ({
   apiFetchBlob,
 }));
 
+// The machine runs in UTC, the org in Berlin: the default week must follow the org.
+process.env.TZ = 'UTC';
+
 describe('ExportSection', () => {
   let click: MockInstance;
   const anchor = () => click.mock.contexts[0] as HTMLAnchorElement;
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-28T10:00:00Z') });
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-25T23:30:00Z') });
     apiFetchBlob.mockReset();
     URL.createObjectURL = vi.fn(() => 'blob:x');
     URL.revokeObjectURL = vi.fn();
@@ -27,7 +30,9 @@ describe('ExportSection', () => {
     vi.restoreAllMocks();
   });
 
-  it('defaults to the current week, Monday to Sunday', () => {
+  it('defaults to the org-zone week: Sunday 23:30 UTC is already Monday in Berlin', () => {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe('UTC');
+    expect(MANAGER_ORG.timezone).toBe('Europe/Berlin');
     renderWithOrg(<ExportSection />, MANAGER_ORG);
     expect(screen.getByRole('heading', { name: 'Export shifts' })).toBeVisible();
     expect(screen.getByLabelText('From')).toHaveValue('2026-10-26');
