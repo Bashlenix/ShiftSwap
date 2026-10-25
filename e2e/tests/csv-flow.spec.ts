@@ -67,6 +67,11 @@ test('Tom imports the sample members and Nina gets an invite', async ({ page }) 
     expect(search.ok()).toBe(true);
     const found = (await search.json()) as { messages?: { ID: string }[] };
     expect(found.messages?.length ?? 0).toBeGreaterThan(0);
+    // It is the invite mail: the message carries an /invites/<token> link.
+    const message = await page.request.get(`/mailpit/api/v1/message/${found.messages![0].ID}`);
+    expect(message.ok()).toBe(true);
+    const body = (await message.json()) as { Subject?: string; Text?: string; HTML?: string };
+    expect(`${body.Text ?? ''}\n${body.HTML ?? ''}`).toMatch(/\/invites\/[\w-]+/);
   }).toPass({ timeout: 20_000, intervals: [500, 1000, 2000] });
 });
 
