@@ -238,6 +238,12 @@ export async function seedDemo(
           shiftEndAt: shift.endAt.toISOString(),
           kind: offerDef.kind,
           role: n.role,
+          ...(n.actor && {
+            actorMembershipId: memberIds.get(`${shift.def.org}|${n.actor}`)!,
+          }),
+          ...(n.owner && {
+            ownerMembershipId: memberIds.get(`${shift.def.org}|${n.owner}`)!,
+          }),
         },
       },
     });

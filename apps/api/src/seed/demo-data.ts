@@ -278,12 +278,30 @@ export interface DemoNotification {
   /** Key of the shift whose offer the notification is about. */
   shift: string;
   role: 'owner' | 'manager' | 'eligible';
+  /** Email of the member who accepted (stored as actorMembershipId). */
+  actor?: string;
+  /** Email of the offer owner (stored as ownerMembershipId). */
+  owner?: string;
 }
 
 /** Unread in-app notifications, as if the seeded offers had just been created and accepted. */
 export const DEMO_NOTIFICATIONS: DemoNotification[] = [
-  { recipient: 'tom@shiftswap.test', type: 'ACCEPTANCE_RECEIVED', shift: 'L5', role: 'manager' },
-  { recipient: 'tom@shiftswap.test', type: 'ACCEPTANCE_RECEIVED', shift: 'L5', role: 'manager' },
+  {
+    recipient: 'tom@shiftswap.test',
+    type: 'ACCEPTANCE_RECEIVED',
+    shift: 'L5',
+    role: 'manager',
+    actor: 'lukas@shiftswap.test',
+    owner: 'anna@shiftswap.test',
+  },
+  {
+    recipient: 'tom@shiftswap.test',
+    type: 'ACCEPTANCE_RECEIVED',
+    shift: 'L5',
+    role: 'manager',
+    actor: 'mia@shiftswap.test',
+    owner: 'anna@shiftswap.test',
+  },
   { recipient: 'anna@shiftswap.test', type: 'OFFER_CREATED', shift: 'L3', role: 'eligible' },
 ];
 

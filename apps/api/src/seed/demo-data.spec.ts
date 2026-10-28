@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import { demoInstant, demoShiftWindow } from './demo-data';
+import { DEMO_NOTIFICATIONS, DEMO_OFFERS, demoInstant, demoShiftWindow } from './demo-data';
 
 const TZ = 'Europe/Berlin';
 
@@ -54,5 +54,28 @@ describe('demoInstant', () => {
     );
     expect(startAt.toISOString()).toBe('2027-03-27T21:00:00.000Z');
     expect(endAt.toISOString()).toBe('2027-03-28T04:00:00.000Z');
+  });
+});
+
+describe('DEMO_NOTIFICATIONS', () => {
+  it('keeps the recipients and counts', () => {
+    expect(DEMO_NOTIFICATIONS.map((n) => [n.recipient, n.type])).toEqual([
+      ['tom@shiftswap.test', 'ACCEPTANCE_RECEIVED'],
+      ['tom@shiftswap.test', 'ACCEPTANCE_RECEIVED'],
+      ['anna@shiftswap.test', 'OFFER_CREATED'],
+    ]);
+  });
+
+  it("names Tom's acceptances after the seeded acceptors and the offer owner", () => {
+    const accepted = DEMO_NOTIFICATIONS.filter((n) => n.type === 'ACCEPTANCE_RECEIVED');
+    const offer = DEMO_OFFERS.find((o) => o.shift === 'L5')!;
+    expect(accepted.map((n) => n.actor)).toEqual(offer.acceptances);
+    expect(accepted.every((n) => n.owner === offer.originalOwner)).toBe(true);
+  });
+
+  it('gives the open-shift notification no ids (no owner)', () => {
+    const created = DEMO_NOTIFICATIONS.find((n) => n.type === 'OFFER_CREATED')!;
+    expect(created.actor).toBeUndefined();
+    expect(created.owner).toBeUndefined();
   });
 });
