@@ -164,11 +164,19 @@ describe('member CSV import: dry run (SDD §22)', () => {
   it('reports file-level errors in the dry run', async () => {
     const res = await post(manager.cookie, 'external_id,display_name\n,X\n');
     expect(res.status).toBe(200);
-    expect(res.body.errors).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ row: 0, column: 'email', code: 'MISSING_COLUMN' }),
-      ]),
-    );
+    const missing = (column: string) => ({
+      row: 0,
+      column,
+      code: 'MISSING_COLUMN',
+      message: `Missing column "${column}".`,
+    });
+    expect(res.body.errors).toEqual([
+      missing('email'),
+      missing('skills'),
+      missing('weekly_limit_hours'),
+      missing('access_level'),
+    ]);
+    expect(res.body.counts).toEqual({ create: 0, update: 0, unchanged: 0 });
   });
 
   const ruleCases: [string, () => string, string | null, string][] = [
@@ -265,6 +273,32 @@ describe('member CSV import: dry run (SDD §22)', () => {
     expect(res.body.counts).toEqual({ create: 2, update: 0, unchanged: 0 });
   });
 
+  it('never warns POSSIBLE_DUPLICATE for the name of a DEACTIVATED member', async () => {
+    const res = await post(manager.cookie, csv(',Gone Person,,,,'));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      dryRun: true,
+      counts: { create: 1, update: 0, unchanged: 0 },
+      errors: [],
+      warnings: [],
+    });
+  });
+
+  it('reads a German decimal comma: "37,5" hours is 2250 minutes', async () => {
+    const dry = await post(manager.cookie, csv('X-37,Part Timer,,,"37,5",'));
+    expect(dry.body.errors).toEqual([]);
+    expect(dry.body.counts).toEqual({ create: 1, update: 0, unchanged: 0 });
+    const applied = await post(manager.cookie, csv('X-37,Part Timer,,,"37,5",'), '?dryRun=false');
+    expect(applied.status).toBe(200);
+    const stored = await ctx.prisma.membership.findFirstOrThrow({
+      where: { organizationId: orgId, externalId: 'X-37' },
+    });
+    expect(stored.weeklyLimitMin).toBe(2250);
+    // The stored 37.5 h is what the unchanged check compares against.
+    const again = await post(manager.cookie, csv('X-37,Part Timer,,,"37,5",'));
+    expect(again.body.counts).toEqual({ create: 0, update: 0, unchanged: 1 });
+  });
+
   it('gives ACCESS_LEVEL_FORBIDDEN when a MANAGER imports an ADMIN', async () => {
     const res = await post(manager.cookie, csv(',New Boss,,,,admin'));
     expect(res.body.errors).toEqual([
@@ -303,6 +337,16 @@ describe('member CSV import: dry run (SDD §22)', () => {
 
   it('rejects an EMPLOYEE with 403', async () => {
     const res = await post(employee.cookie, csv(',Someone,,,,'));
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('rejects an EMPLOYEE with 403 before the size check, even for an oversized body', async () => {
+    const big = csv(
+      ...Array.from({ length: 30_000 }, (_, i) => `,Person ${i} ${'x'.repeat(30)},,,,`),
+    );
+    expect(Buffer.byteLength(big)).toBeGreaterThan(1_048_576);
+    const res = await post(employee.cookie, big);
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('FORBIDDEN');
   });
@@ -886,6 +930,56 @@ describe('member CSV import: admin rules and providers (Plan 6 Task 4)', () => {
     );
     expect(res.body.errors).toEqual([
       { row: 3, column: 'access_level', code: 'LAST_ADMIN', message: expect.any(String) },
+    ]);
+  });
+
+  it('demotes two of three admins in one file: no LAST_ADMIN, one admin left', async () => {
+    const org = (await makeOrg(ctx.prisma)).orgId;
+    const boss = await makeMember(ctx, org, { accessLevel: 'ADMIN', name: 'Ada One' });
+    const two = (await makeMember(ctx, org, { accessLevel: 'ADMIN', name: 'Bea Two' }))
+      .membershipId;
+    const three = (await makeMember(ctx, org, { accessLevel: 'ADMIN', name: 'Cy Three' }))
+      .membershipId;
+    const postTo = (body: string, query: string) =>
+      api(app, boss.cookie)
+        .post(`/api/v1/orgs/${org}/imports/members${query}`)
+        .set('Content-Type', 'text/csv')
+        .set('X-Forwarded-For', ip())
+        .send(body);
+    const demoteTwo = csv(
+      ref(boss.membershipId, 'Ada One', 'MANAGER'),
+      ref(two, 'Bea Two', 'MANAGER'),
+    );
+    // Demoting all three in one file empties the set: LAST_ADMIN on the last row only.
+    const all = await postTo(
+      csv(
+        ref(boss.membershipId, 'Ada One', 'MANAGER'),
+        ref(two, 'Bea Two', 'MANAGER'),
+        ref(three, 'Cy Three', 'MANAGER'),
+      ),
+      '',
+    );
+    expect(all.body.errors).toEqual([
+      { row: 4, column: 'access_level', code: 'LAST_ADMIN', message: expect.any(String) },
+    ]);
+    const dry = await postTo(demoteTwo, '');
+    expect(dry.body).toEqual({
+      dryRun: true,
+      counts: { create: 0, update: 2, unchanged: 0 },
+      errors: [],
+      warnings: [],
+    });
+    const applied = await postTo(demoteTwo, '?dryRun=false');
+    expect(applied.status).toBe(200);
+    const levels = await ctx.prisma.membership.findMany({
+      where: { organizationId: org },
+      orderBy: { displayName: 'asc' },
+      select: { displayName: true, accessLevel: true },
+    });
+    expect(levels).toEqual([
+      { displayName: 'Ada One', accessLevel: 'MANAGER' },
+      { displayName: 'Bea Two', accessLevel: 'MANAGER' },
+      { displayName: 'Cy Three', accessLevel: 'ADMIN' },
     ]);
   });
 
