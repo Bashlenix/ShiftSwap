@@ -92,6 +92,14 @@ describe('AcceptInvitePage', () => {
     );
   });
 
+  it('shows the mobile wordmark with a single h1', async () => {
+    apiFetch.mockResolvedValue(preview());
+    renderPage();
+    await screen.findByRole('heading', { name: 'Join Café Lindenhof' });
+    expect(screen.getByTestId('mobile-wordmark')).toHaveClass('md:hidden');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
   async function openForm() {
     await userEvent.click(await screen.findByRole('button', { name: 'Create account' }));
   }

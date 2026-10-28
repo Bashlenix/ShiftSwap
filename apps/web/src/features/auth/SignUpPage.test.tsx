@@ -41,6 +41,13 @@ describe('SignUpPage', () => {
     expect(screen.getByRole('link', { name: 'Log in' })).toBeVisible();
   });
 
+  it('shows the mobile wordmark with a single h1', () => {
+    renderPage();
+    expect(screen.getByTestId('mobile-wordmark')).toHaveClass('md:hidden');
+    expect(screen.getByTestId('mobile-wordmark')).toHaveTextContent('ShiftSwap');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
   it('posts the sign-up and redirects to /orgs', async () => {
     signUpEmail.mockResolvedValue({ data: {} });
     const router = renderPage();

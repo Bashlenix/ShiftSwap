@@ -44,6 +44,7 @@ describe('LoginPage', () => {
   it('shows the wordmark above the card below md only, with a single h1', () => {
     renderLogin();
     const mobile = screen.getByTestId('mobile-wordmark');
+    expect(screen.getAllByTestId('mobile-wordmark')).toHaveLength(1);
     expect(mobile).toHaveClass('md:hidden');
     expect(mobile).toHaveTextContent('ShiftSwap');
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
