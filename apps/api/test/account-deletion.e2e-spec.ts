@@ -97,7 +97,11 @@ describe('DELETE /api/v1/me (account deletion, FR-23, SDD §27/§35)', () => {
     const mailer = app.get(NotificationMailer);
     const mail = app.get(MailService);
     const undispatched = () =>
-      ctx.prisma.notification.count({ where: { emailDispatchedAt: null } });
+      // MEMBER_DEACTIVATED rows are in-app only: the mailer never claims them, so they stay
+      // undispatched and would keep this loop spinning if an earlier suite left one behind.
+      ctx.prisma.notification.count({
+        where: { emailDispatchedAt: null, type: { not: 'MEMBER_DEACTIVATED' } },
+      });
     while ((await undispatched()) > 0) await mailer.dispatchPending(1000);
     mail.sent.length = 0;
     const t0 = new Date();
