@@ -44,8 +44,16 @@ interface LockSet {
   skillIds: string[];
 }
 
-/** Thrown inside the transaction when the re-plan needs a lock the first plan did not take. */
-class LocksChanged extends Error {}
+/**
+ * Thrown inside the transaction when the re-plan needs a lock the first plan did not take.
+ * `lockAdmins`: the re-plan failed with LAST_ADMIN on an admin set read without the admin
+ * locks; the retry must lock the admins so that the answer is final.
+ */
+class LocksChanged extends Error {
+  constructor(readonly lockAdmins = false) {
+    super('locks changed');
+  }
+}
 
 type UpdateOp = Extract<MemberOp, { kind: 'update' }>;
 
@@ -73,11 +81,12 @@ export class MemberImportApplier {
     listSeparator: ';' | '|',
     appOrigin?: string,
   ): Promise<ImportResultDto> {
+    let lockAdmins = false;
     for (let attempt = 1; ; attempt++) {
       try {
         const plan = await withAfterCommit(
           this.prisma,
-          (tx, after) => this.applyInTx(tx, after, org, rows, listSeparator, appOrigin),
+          (tx, after) => this.applyInTx(tx, after, org, rows, listSeparator, appOrigin, lockAdmins),
           { timeout: this.timeoutMs },
         );
         this.logger.log({ orgId: org.orgId, ...plan.counts }, 'member import applied');
@@ -86,6 +95,7 @@ export class MemberImportApplier {
         // Past the timeout the transaction rolled back; a retry would time out again.
         if (isTxTimeout(e)) throw tooLargeToApply();
         // Retry when the data moved under us; the rolled-back attempt wrote and sent nothing.
+        if (e instanceof LocksChanged && e.lockAdmins) lockAdmins = true;
         if (!(e instanceof LocksChanged) && !isExternalIdRace(e) && !isTxConflict(e)) throw e;
         if (attempt >= MAX_ATTEMPTS) {
           // No pooled connection for the transaction: the server is busy, nobody changed data.
@@ -104,15 +114,17 @@ export class MemberImportApplier {
     rows: CsvRow[],
     listSeparator: ';' | '|',
     appOrigin: string | undefined,
+    lockAdmins: boolean,
   ): Promise<MemberPlan> {
     const first = await this.planner.plan(tx, org, rows, listSeparator);
-    const locked = await this.lock(tx, org.orgId, needs(first));
+    const want = needs(first);
+    const locked = await this.lock(tx, org.orgId, lockAdmins ? { ...want, admins: true } : want);
     const plan = await this.planner.plan(tx, org, rows, listSeparator);
     if (plan.errors.length > 0) {
       // The admin set was read without the admin locks (the first plan had no level change), so
-      // a LAST_ADMIN here may be stale: retry, which locks the admins before re-planning.
+      // a LAST_ADMIN here may be stale: retry once with the admins locked; then it is final.
       if (!locked.admins && plan.errors.some((e) => e.code === 'LAST_ADMIN')) {
-        throw new LocksChanged();
+        throw new LocksChanged(true);
       }
       throw new DomainError('IMPORT_INVALID', 'The file cannot be imported', { rows: plan.errors });
     }

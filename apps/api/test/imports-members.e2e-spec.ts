@@ -945,6 +945,48 @@ describe('member CSV import: admin rules and providers (Plan 6 Task 4)', () => {
     }
   });
 
+  it('a real LAST_ADMIN found inside the transaction returns 422 after one bounded retry', async () => {
+    const { orgId: org3 } = await makeOrg(ctx.prisma);
+    const ada = await makeMember(ctx, org3, { accessLevel: 'ADMIN', name: 'Ada Three' });
+    const bea = await makeMember(ctx, org3, { accessLevel: 'ADMIN', name: 'Bea Three' });
+    const planner = app.get(MemberImportPlanner);
+    const original = planner.plan.bind(planner);
+    let calls = 0;
+    const spy = jest.spyOn(planner, 'plan').mockImplementation(async (...args) => {
+      const plan = await original(...args);
+      // After the clean request-level plan, Ada is demoted outside: Bea becomes the sole admin.
+      if (++calls === 1) {
+        await ctx.prisma.membership.update({
+          where: { id: ada.membershipId },
+          data: { accessLevel: 'MANAGER' },
+        });
+      }
+      return plan;
+    });
+    try {
+      const before = await ctx.prisma.auditLog.count({ where: { organizationId: org3 } });
+      const res = await api(app, ada.cookie)
+        .post(`/api/v1/orgs/${org3}/imports/members?dryRun=false`)
+        .set('Content-Type', 'text/csv')
+        .set('X-Forwarded-For', ip())
+        .send(csv(ref(bea.membershipId, 'Bea Three', 'MANAGER')));
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('IMPORT_INVALID');
+      expect(res.body.error.details.rows).toEqual([
+        { row: 2, column: 'access_level', code: 'LAST_ADMIN', message: expect.any(String) },
+      ]);
+      // Request plan + (plan, re-plan) with stale admins + (plan, re-plan) with the admins locked.
+      expect(spy).toHaveBeenCalledTimes(5);
+      const stored = await ctx.prisma.membership.findUniqueOrThrow({
+        where: { id: bea.membershipId },
+      });
+      expect(stored.accessLevel).toBe('ADMIN');
+      expect(await ctx.prisma.auditLog.count({ where: { organizationId: org3 } })).toBe(before);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('shares ONE MembersService between the members controller and the import applier', () => {
     const controller = app.get(MembersController, { strict: false }) as unknown as {
       members: unknown;
