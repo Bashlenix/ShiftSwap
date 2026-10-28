@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
@@ -155,8 +155,10 @@ describe('ImportSection', () => {
     await choose(input, csv('same'));
     await userEvent.click(check);
     await waitFor(() => expect(imp).toBeEnabled());
-    const user = userEvent.setup();
-    await user.dblClick(imp);
+    await act(async () => {
+      fireEvent.click(imp);
+      fireEvent.click(imp);
+    });
     expect(apiSendText).toHaveBeenCalledTimes(2);
     await act(async () => resolve({ ...clean, dryRun: false }));
   });
@@ -198,6 +200,68 @@ describe('ImportSection', () => {
     const { input, check } = setup();
     await choose(input, csv('x'));
     await userEvent.click(check);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Too many requests');
+    expect(await screen.findByText(/Too many requests/)).toBeVisible();
+  });
+
+  it('keeps the clean check and Import enabled after a non-422 apply failure', async () => {
+    apiSendText
+      .mockResolvedValueOnce(clean)
+      .mockRejectedValueOnce(new ApiError(429, { error: { code: 'RATE_LIMITED', message: 'm' } }));
+    const { input, check, imp } = setup();
+    await choose(input, csv('same'));
+    await userEvent.click(check);
+    await waitFor(() => expect(imp).toBeEnabled());
+    await userEvent.click(imp);
+    expect(await screen.findByText(/Too many requests/)).toBeVisible();
+    expect(imp).toBeEnabled();
+    expect(screen.getByText('2 to create · 1 to update · 3 unchanged')).toBeVisible();
+  });
+
+  it('disables the file input while an import is in flight', async () => {
+    let resolve!: (v: unknown) => void;
+    apiSendText.mockResolvedValueOnce(clean).mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const { input, check, imp } = setup();
+    await choose(input, csv('same'));
+    await userEvent.click(check);
+    await waitFor(() => expect(imp).toBeEnabled());
+    await userEvent.click(imp);
+    expect(input).toBeDisabled();
+    await act(async () => resolve({ ...clean, dryRun: false }));
+    expect(await screen.findByText('Imported: 2 created, 1 updated.')).toBeVisible();
+    expect(input).toBeEnabled();
+  });
+
+  it('keeps role="alert" out of the aria-live region', async () => {
+    const err = new ApiError(429, { error: { code: 'RATE_LIMITED', message: 'm' } });
+    apiSendText.mockImplementation(() => Promise.reject(err));
+    const { input, check } = setup();
+    await choose(input, csv('x'));
+    await userEvent.click(check);
+    await screen.findByText(/Too many requests/);
+    expect(document.querySelector('[aria-live] [role="alert"]')).toBeNull();
+  });
+
+  it('requires a new check when the same name has different content', async () => {
+    apiSendText.mockResolvedValue(clean);
+    const { input, check, imp } = setup();
+    await choose(input, csv('one', 'same.csv'));
+    await userEvent.click(check);
+    await waitFor(() => expect(imp).toBeEnabled());
+    await choose(input, csv('two', 'same.csv'));
+    await waitFor(() => expect(imp).toBeDisabled());
+    expect(screen.queryByText(/to create/)).toBeNull();
+  });
+
+  it('shows an error when the file cannot be read', async () => {
+    const spy = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (
+      this: FileReader,
+    ) {
+      queueMicrotask(() => this.onerror?.(new ProgressEvent('error') as never));
+    });
+    const { input, check } = setup();
+    await userEvent.upload(input as HTMLInputElement, csv('x'));
+    expect(await screen.findByText('Could not read this file. Please try again.')).toBeVisible();
+    expect(check).toBeDisabled();
+    spy.mockRestore();
   });
 });

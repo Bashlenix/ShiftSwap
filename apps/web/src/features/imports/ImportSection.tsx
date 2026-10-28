@@ -70,6 +70,7 @@ export function ImportSection({ entity }: { entity: Entity }) {
   const [warnings, setWarnings] = useState<ImportWarning[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [applying, setApplying] = useState(false);
   const inFlight = useRef(false);
   // Bumped on every new file so an answer for the previous file is dropped.
   const generation = useRef(0);
@@ -99,6 +100,7 @@ export function ImportSection({ entity }: { entity: Entity }) {
     if (text === null || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
+    setApplying(!dryRun);
     const mine = generation.current;
     const sent = text;
     try {
@@ -124,18 +126,24 @@ export function ImportSection({ entity }: { entity: Entity }) {
     } catch (err) {
       if (generation.current !== mine) return;
       const rows = rowsOf(err);
-      setOutcome({ kind: 'failed' });
-      setWarnings([]);
       if (rows) {
+        setOutcome({ kind: 'failed' });
+        setWarnings([]);
         setErrors(rows);
         setFailure(null);
-      } else {
+      } else if (dryRun) {
+        setOutcome({ kind: 'failed' });
+        setWarnings([]);
         setErrors([]);
+        setFailure(errorMessage(err));
+      } else {
+        // A 429 or network error on apply says nothing about the file: keep the clean check.
         setFailure(errorMessage(err));
       }
     } finally {
       inFlight.current = false;
       setBusy(false);
+      setApplying(false);
     }
   }
 
@@ -154,6 +162,7 @@ export function ImportSection({ entity }: { entity: Entity }) {
           id={`${headingId}-file`}
           type="file"
           accept=".csv,text/csv"
+          disabled={applying}
           onChange={(e) => void onFile(e)}
           className={cn(controlClass, 'h-auto py-2')}
         />
@@ -181,11 +190,7 @@ export function ImportSection({ entity }: { entity: Entity }) {
           `Imported: ${counts!.create} created, ${counts!.update} updated.`}
       </div>
       <div aria-live="polite" className="flex flex-col gap-4">
-        {failure && (
-          <p role="alert" className="text-sm font-medium text-danger">
-            {failure}
-          </p>
-        )}
+        {failure && <p className="text-sm font-medium text-danger">{failure}</p>}
         {errors.length > 0 && (
           <Table>
             <TableCaption>Problems in this file</TableCaption>
