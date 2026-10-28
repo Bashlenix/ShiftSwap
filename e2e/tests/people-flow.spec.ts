@@ -94,7 +94,7 @@ test('Tom reads and clears his notifications', async ({ page }) => {
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav.getByRole('link', { name: /^Notifications \(\d+\)$/ })).toBeVisible();
   await openPage(page, 'Notifications', 'Notifications');
-  // The two seeded ACCEPTANCE_RECEIVED items, both still unread.
+  // The two seeded ACCEPTANCE_RECEIVED items.
   // Names come from the seeded actor/owner IDs; Mia is still active here, and a later
   // deactivation would not change her displayName anyway.
   const accepted = page
@@ -103,7 +103,13 @@ test('Tom reads and clears his notifications', async ({ page }) => {
   await expect(accepted).toHaveCount(2);
   await expect(accepted.filter({ hasText: 'Lukas Wolf accepted' })).toHaveCount(1);
   await expect(accepted.filter({ hasText: 'Mia Hoffmann accepted' })).toHaveCount(1);
-  await expect(accepted.getByText('New', { exact: true })).toHaveCount(2);
+  // notifications.spec (chromium project, runs earlier) already marked Lukas's row as read.
+  await expect(
+    accepted.filter({ hasText: 'Lukas Wolf accepted' }).getByText('New', { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    accepted.filter({ hasText: 'Mia Hoffmann accepted' }).getByText('New', { exact: true }),
+  ).toHaveCount(1);
   await expectNoSeriousAxeViolations(page);
 
   await page.getByRole('button', { name: 'Mark all as read' }).click();
