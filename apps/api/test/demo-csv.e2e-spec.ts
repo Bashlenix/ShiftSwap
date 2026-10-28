@@ -95,5 +95,26 @@ describe('sample CSV files against the demo seed', () => {
     expect(s1007.startAt.getUTCFullYear()).toBe(2030);
     expect(s1007.assignedMembership?.displayName).toBe('Tom Becker');
     expect(s1007.source).toBe('MANUAL');
+    // June is CEST (UTC+2): 11:00-17:00 Berlin.
+    expect(s1007.startAt.toISOString()).toBe('2030-06-13T09:00:00.000Z');
+    expect(s1007.endAt.toISOString()).toBe('2030-06-13T15:00:00.000Z');
+
+    // Overnight: 22:00 on 06-12 to 06:00 on 06-13 Berlin.
+    const s2002 = await ctx.prisma.shift.findFirstOrThrow({
+      where: { organizationId: orgId, externalId: 'S-2002' },
+    });
+    expect(s2002.startAt.toISOString()).toBe('2030-06-12T20:00:00.000Z');
+    expect(s2002.endAt.toISOString()).toBe('2030-06-13T04:00:00.000Z');
+  });
+
+  it('re-dry-runs both files after the apply: everything unchanged', async () => {
+    const unchanged = { create: 0, update: 0, unchanged: 3 };
+    for (const kind of ['members', 'shifts'] as const) {
+      const res = await post(kind, demoFile(`${kind}.csv`), true).expect(200);
+      const body = res.body as ImportResultDto;
+      expect(body.errors).toEqual([]);
+      expect(body.warnings).toEqual([]);
+      expect(body.counts).toEqual(unchanged);
+    }
   });
 });
