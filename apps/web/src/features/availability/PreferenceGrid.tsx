@@ -108,17 +108,27 @@ export function PreferenceGrid() {
       <p className="text-sm text-muted">
         Preferences only affect ranking. To block a time, add unavailability above.
       </p>
-      {query.isPending && !failed && <p>Loading…</p>}
+      {/* Always mounted so changes are announced; the retry button stays focusable. */}
+      <div role="status">
+        {query.isPending && !failed && 'Loading preferences…'}
+        {failed && query.isFetching && 'Trying again…'}
+      </div>
       {failed && (
         <div className="flex flex-col items-start gap-2">
-          <p role="alert">Could not load your preferences. Please try again.</p>
+          {/* Removed while retrying so a second failure is a fresh, re-announced alert. */}
+          {!query.isFetching && (
+            <p role="alert">Could not load your preferences. Please try again.</p>
+          )}
           <Button
             type="button"
             variant="outline"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
+            aria-disabled={query.isFetching ? 'true' : undefined}
+            className={query.isFetching ? 'cursor-not-allowed opacity-50' : undefined}
+            onClick={() => {
+              if (!query.isFetching) void query.refetch();
+            }}
           >
-            {query.isFetching ? 'Trying again…' : 'Try again'}
+            Try again
           </Button>
         </div>
       )}

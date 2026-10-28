@@ -49,17 +49,49 @@ describe('PreferenceGrid', () => {
     expect(screen.getByRole('columnheader', { name: 'Day' })).toBeInTheDocument();
   });
 
-  it('"Try again" shows "Trying again…" and is disabled while refetching', async () => {
+  it('"Try again" stays focusable while refetching and announces progress in a status region', async () => {
     apiFetch.mockReset();
     apiFetch.mockRejectedValueOnce(new Error('offline'));
     let resolve!: (v: unknown) => void;
     apiFetch.mockReturnValueOnce(new Promise((r) => (resolve = r)));
     renderWithOrg(<PreferenceGrid />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    const busy = await screen.findByRole('button', { name: 'Trying again…' });
-    expect(busy).toBeDisabled();
+    const button = await screen.findByRole('button', { name: 'Try again' });
+    await userEvent.click(button);
+    await waitFor(() => expect(screen.getByText('Trying again…')).toBeInTheDocument());
+    expect(screen.getByText('Trying again…').closest('[role="status"]')).not.toBeNull();
+    // Focus is not lost, and the button is only aria-disabled (not natively disabled).
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
+    // A click while refetching is a no-op.
+    await userEvent.click(button);
+    expect(apiFetch).toHaveBeenCalledTimes(2);
     await act(async () => resolve({ entries: [] }));
     expect(await screen.findByRole('group', { name: 'Monday morning' })).toBeInTheDocument();
+    expect(screen.queryByText('Trying again…')).toBeNull();
+  });
+
+  it('announces "Loading preferences…" in a status region on first load', async () => {
+    apiFetch.mockReset();
+    apiFetch.mockReturnValue(new Promise(() => {}));
+    renderWithOrg(<PreferenceGrid />);
+    expect(screen.getByText('Loading preferences…').closest('[role="status"]')).not.toBeNull();
+  });
+
+  it('re-announces the error when a retry fails again', async () => {
+    apiFetch.mockReset();
+    apiFetch.mockRejectedValueOnce(new Error('offline'));
+    let reject!: (e: unknown) => void;
+    apiFetch.mockReturnValueOnce(new Promise((_, r) => (reject = r)));
+    renderWithOrg(<PreferenceGrid />);
+    const first = await screen.findByRole('alert');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    // The old alert is gone while retrying, so the next one is a fresh insertion.
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    await act(async () => reject(new Error('still offline')));
+    const second = await screen.findByRole('alert');
+    expect(second).not.toBe(first);
+    expect(second).toHaveTextContent('Could not load your preferences');
   });
 
   it('a load error offers "Try again", which refetches', async () => {
@@ -116,7 +148,7 @@ describe('PreferenceGrid', () => {
         ],
       }),
     );
-    expect(await screen.findByRole('status')).toHaveTextContent('Preferences saved.');
+    expect(await screen.findByText('Preferences saved.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Save preferences' })).toBeDisabled();
     expect(radio('Monday morning', 'Avoid')).toBeChecked();
   });
@@ -141,7 +173,7 @@ describe('PreferenceGrid', () => {
     const save = screen.getByRole('button', { name: 'Save preferences' });
     await userEvent.dblClick(save);
     release({ entries: [{ weekday: 0, slot: 'MORNING', value: 'AVOID' }] });
-    await screen.findByRole('status');
+    await screen.findByText('Preferences saved.');
     expect(apiSend).toHaveBeenCalledTimes(1);
   });
 
@@ -161,7 +193,7 @@ describe('PreferenceGrid', () => {
     };
     apiFetch.mockResolvedValue(saved);
     release(saved);
-    await screen.findByRole('status');
+    await screen.findByText('Preferences saved.');
     expect(radio('Friday evening', 'Preferred')).toBeChecked();
     expect(screen.getByRole('button', { name: 'Save preferences' })).toBeEnabled();
   });

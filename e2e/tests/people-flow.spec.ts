@@ -104,6 +104,8 @@ test('Tom reads and clears his notifications', async ({ page }) => {
   await expect(accepted.filter({ hasText: 'Lukas Wolf accepted' })).toHaveCount(1);
   await expect(accepted.filter({ hasText: 'Mia Hoffmann accepted' })).toHaveCount(1);
   // notifications.spec (chromium project, runs earlier) already marked Lukas's row as read.
+  // This depends on that order: chromium-people declares `dependencies: ['chromium']` in the
+  // Playwright config, so it never runs first or alone.
   await expect(
     accepted.filter({ hasText: 'Lukas Wolf accepted' }).getByText('New', { exact: true }),
   ).toHaveCount(0);
