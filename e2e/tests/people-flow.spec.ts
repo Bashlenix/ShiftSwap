@@ -118,13 +118,42 @@ test("Maria deactivates Mia and Mia's shifts become open shifts", async ({ page 
   ).toBeVisible();
 
   await openPage(page, 'Schedule', 'Schedule');
-  // The seed puts Mia's shift tomorrow (Berlin time). On a Sunday that is next week, which
-  // the schedule only shows after "Next week".
-  const berlinWeekday = new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    timeZone: 'Europe/Berlin',
-  }).format(new Date());
-  if (berlinWeekday === 'Sun') {
+  // The seed puts Mia's 13:00–19:00 shift tomorrow (Berlin time), so it can sit in next week.
+  // Read the shift's real date from the API (it is open and unassigned after the deactivation)
+  // and move forward only as many weeks as that date is ahead of today's week.
+  const orgId = new URL(page.url()).pathname.match(/\/orgs\/([^/]+)/)![1];
+  const now = new Date();
+  const soon = new Date(now.getTime() + 3 * 24 * 3600_000);
+  const listed = await page.request.get(
+    `/api/v1/orgs/${orgId}/shifts?from=${encodeURIComponent(now.toISOString())}&to=${encodeURIComponent(soon.toISOString())}`,
+  );
+  expect(listed.ok()).toBe(true);
+  const shifts = (await listed.json()) as {
+    startAt: string;
+    endAt: string;
+    assignedMembershipId: string | null;
+  }[];
+  const berlin = (d: Date, opts: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', ...opts }).format(d);
+  const miasShift = shifts.find(
+    (sh) =>
+      sh.assignedMembershipId === null &&
+      berlin(new Date(sh.startAt), { hour: '2-digit', minute: '2-digit' }) === '13:00' &&
+      berlin(new Date(sh.endAt), { hour: '2-digit', minute: '2-digit' }) === '19:00',
+  );
+  expect(miasShift, "Mia's reposted 13:00 shift is in the next 3 days").toBeDefined();
+  const dayKey = (d: Date) => berlin(d, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const dayNumber = (d: Date) => {
+    const [dd, mm, yyyy] = dayKey(d).split('/').map(Number);
+    return Date.UTC(yyyy, mm - 1, dd) / 86_400_000;
+  };
+  // Days since Monday of today (Mon = 0 … Sun = 6); 1970-01-01 was a Thursday (index 3).
+  const mondayIndex = (dayNumber(now) + 3) % 7;
+  const daysAhead = dayNumber(new Date(miasShift!.startAt)) - dayNumber(now);
+  const weeksAhead = Math.floor((mondayIndex + daysAhead) / 7);
+  expect(weeksAhead).toBeGreaterThanOrEqual(0);
+  expect(weeksAhead).toBeLessThanOrEqual(1);
+  for (let i = 0; i < weeksAhead; i++) {
     await page.getByRole('link', { name: 'Next week' }).click();
     await expect(page.getByText(/^Week of /)).toBeVisible();
   }
