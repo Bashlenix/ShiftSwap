@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { refreshSession } from '../../lib/session';
 import { LoginPage } from './LoginPage';
 
 const signInEmail = vi.hoisted(() => vi.fn());
@@ -82,6 +83,20 @@ describe('LoginPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Something went wrong. Please try again.',
     );
+  });
+
+  it('shows the generic message and releases the form when refreshSession rejects', async () => {
+    signInEmail.mockResolvedValue({ data: {} });
+    vi.mocked(refreshSession).mockRejectedValueOnce(new Error('offline'));
+    const router = renderLogin();
+    await userEvent.type(screen.getByLabelText('Email'), 'anna@shiftswap.test');
+    await userEvent.type(screen.getByLabelText('Password'), 'whatever');
+    await userEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong. Please try again.',
+    );
+    expect(router.state.location.pathname).toBe('/login');
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled();
   });
 
   it('navigates to /orgs on success', async () => {

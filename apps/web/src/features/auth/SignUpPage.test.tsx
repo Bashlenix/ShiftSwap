@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { refreshSession } from '../../lib/session';
 import { SignUpPage } from './SignUpPage';
 
 const signUpEmail = vi.hoisted(() => vi.fn());
@@ -58,6 +59,20 @@ describe('SignUpPage', () => {
       password: 'longenough1',
       name: 'Anna Schmidt',
     });
+  });
+
+  it('shows the generic message and releases the guard when refreshSession rejects', async () => {
+    signUpEmail.mockResolvedValue({ data: {} });
+    vi.mocked(refreshSession).mockRejectedValueOnce(new Error('offline'));
+    const router = renderPage();
+    await fill();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong. Please try again.',
+    );
+    expect(router.state.location.pathname).toBe('/signup');
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    await waitFor(() => expect(signUpEmail).toHaveBeenCalledTimes(2));
   });
 
   it('a double submit sends one sign-up request', async () => {

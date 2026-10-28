@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
+import { refreshSession } from '../../lib/session';
 import { AcceptInvitePage } from './AcceptInvitePage';
 
 const apiFetch = vi.hoisted(() => vi.fn());
@@ -247,6 +248,22 @@ describe('AcceptInvitePage', () => {
       'Something went wrong. Please try again.',
     );
     expect(screen.queryByRole('link', { name: 'Log in' })).toBeNull();
+  });
+
+  it('a rejecting refreshSession shows the generic message and releases the guard', async () => {
+    apiFetch.mockResolvedValue(preview());
+    signUpEmail.mockResolvedValue({ data: {} });
+    vi.mocked(refreshSession).mockRejectedValueOnce(new Error('offline'));
+    renderPage();
+    await openForm();
+    await userEvent.type(screen.getByLabelText('Name'), 'Lukas');
+    await userEvent.type(screen.getByLabelText('Password'), 'longenough1');
+    await userEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong. Please try again.',
+    );
+    expect(apiSend).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Create account and join' })).toBeEnabled();
   });
 
   it('a throwing sign-up shows the generic message', async () => {

@@ -117,7 +117,7 @@ describe('AccountPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
     await waitFor(() => expect(refreshSession).toHaveBeenCalled());
     expect(router.state.location.pathname).toBe('/login');
-    expect(document.querySelector('[aria-live="polite"] p')).toBeNull();
+    expect(await screen.findByText('login page: Your account was deleted.')).toBeVisible();
   });
 
   it('names the organisations on LAST_ADMIN', async () => {
