@@ -1,6 +1,7 @@
 import { DateTime } from 'luxon';
 import type { PreferenceSlot, PreferenceValue } from '@shiftswap/shared';
 import type { AccessLevel } from '../generated/prisma/client';
+import { localInstant, startOfLocalDay } from '../common/local-time';
 
 export const DEMO_PASSWORD = 'ShiftSwap-Demo-2026';
 
@@ -288,9 +289,12 @@ export const DEMO_NOTIFICATIONS: DemoNotification[] = [
 
 /** Org-local wall time (`today` + dayOffset days at HH:mm) as a UTC instant. */
 export function demoInstant(today: DateTime, dayOffset: number, hhmm: string, tz: string): Date {
+  const date = today.setZone(tz).plus({ days: dayOffset }).toISODate()!;
+  const exact = localInstant(date, hhmm, tz);
+  if (exact) return exact.toJSDate();
+  // Wall time skipped by a clock change: keep the elapsed time since the day started.
   const [hour, minute] = hhmm.split(':').map(Number);
-  const day = today.setZone(tz).startOf('day').plus({ days: dayOffset });
-  return day.set({ hour, minute }).toJSDate();
+  return new Date(startOfLocalDay(date, tz).toMillis() + (hour * 60 + minute) * 60_000);
 }
 
 export function demoShiftWindow(
