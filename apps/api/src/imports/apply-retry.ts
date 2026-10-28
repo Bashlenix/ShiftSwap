@@ -65,3 +65,13 @@ export function tooLargeToApply(): DomainError {
 /** Injection token: transaction timeout (ms) of the CSV appliers. Tests override it. */
 export const IMPORT_TX_TIMEOUT_MS = Symbol('IMPORT_TX_TIMEOUT_MS');
 export const DEFAULT_IMPORT_TX_TIMEOUT_MS = 60_000;
+
+/**
+ * Value of the test-only env var `IMPORT_TX_TIMEOUT_MS`: an integer of 100 to 600_000 ms, else
+ * the 60 s default.
+ */
+export function txTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.IMPORT_TX_TIMEOUT_MS;
+  const ms = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
+  return Number.isInteger(ms) && ms >= 100 && ms <= 600_000 ? ms : DEFAULT_IMPORT_TX_TIMEOUT_MS;
+}

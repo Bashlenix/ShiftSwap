@@ -109,6 +109,11 @@ export class MemberImportApplier {
     const locked = await this.lock(tx, org.orgId, needs(first));
     const plan = await this.planner.plan(tx, org, rows, listSeparator);
     if (plan.errors.length > 0) {
+      // The admin set was read without the admin locks (the first plan had no level change), so
+      // a LAST_ADMIN here may be stale: retry, which locks the admins before re-planning.
+      if (!locked.admins && plan.errors.some((e) => e.code === 'LAST_ADMIN')) {
+        throw new LocksChanged();
+      }
       throw new DomainError('IMPORT_INVALID', 'The file cannot be imported', { rows: plan.errors });
     }
     if (!covers(locked, needs(plan))) throw new LocksChanged();

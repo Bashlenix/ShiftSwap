@@ -903,6 +903,48 @@ describe('member CSV import: admin rules and providers (Plan 6 Task 4)', () => {
     expect(lastFlag()).toBe(true);
   });
 
+  it('retries instead of a stale LAST_ADMIN when the admin set moves before the admin locks', async () => {
+    const { orgId: org2 } = await makeOrg(ctx.prisma);
+    const ada = await makeMember(ctx, org2, { accessLevel: 'ADMIN', name: 'Ada Two' });
+    const x = await makeMember(ctx, org2, { accessLevel: 'EMPLOYEE', name: 'Xena X' });
+    const level = (id: string, accessLevel: 'ADMIN' | 'MANAGER') =>
+      ctx.prisma.membership.update({ where: { id }, data: { accessLevel } });
+    const planner = app.get(MemberImportPlanner);
+    const original = planner.plan.bind(planner);
+    const hooks: Record<number, () => Promise<unknown>> = {
+      // First plan in the transaction (no level change, so no admin lock yet): outside, Ada is
+      // demoted and Xena promoted. The re-plan then reads {Xena} and would demote her: LAST_ADMIN.
+      2: async () => {
+        await level(ada.membershipId, 'MANAGER');
+        await level(x.membershipId, 'ADMIN');
+      },
+      // After that stale re-plan: the admin set moves again, Ada is back.
+      3: () => level(ada.membershipId, 'ADMIN'),
+    };
+    let calls = 0;
+    const spy = jest.spyOn(planner, 'plan').mockImplementation(async (...args) => {
+      const plan = await original(...args);
+      await hooks[++calls]?.();
+      return plan;
+    });
+    try {
+      const res = await api(app, ada.cookie)
+        .post(`/api/v1/orgs/${org2}/imports/members?dryRun=false`)
+        .set('Content-Type', 'text/csv')
+        .set('X-Forwarded-For', ip())
+        .send(csv(ref(x.membershipId, 'Xena X', 'EMPLOYEE')));
+      expect(res.status).toBe(200);
+      expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+      expect(spy).toHaveBeenCalledTimes(5); // request plan + 2 x (plan, re-plan)
+      const stored = await ctx.prisma.membership.findUniqueOrThrow({
+        where: { id: x.membershipId },
+      });
+      expect(stored.accessLevel).toBe('EMPLOYEE');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('shares ONE MembersService between the members controller and the import applier', () => {
     const controller = app.get(MembersController, { strict: false }) as unknown as {
       members: unknown;

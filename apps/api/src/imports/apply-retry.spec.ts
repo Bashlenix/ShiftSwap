@@ -1,4 +1,4 @@
-import { isTxConflict, isTxTimeout, retryBackoffMs, busyError } from './apply-retry';
+import { isTxConflict, isTxTimeout, retryBackoffMs, busyError, txTimeoutMs } from './apply-retry';
 
 const p2028 = (message: string) => Object.assign(new Error(message), { code: 'P2028' });
 
@@ -41,5 +41,22 @@ describe('apply-retry classification', () => {
     const e = busyError();
     expect(e.code).toBe('SERVICE_UNAVAILABLE');
     expect(e.message).toBe('The server is busy. Please try again.');
+  });
+});
+
+describe('txTimeoutMs (test-only env IMPORT_TX_TIMEOUT_MS)', () => {
+  it.each([
+    [undefined, 60_000],
+    ['0', 60_000],
+    ['abc', 60_000],
+    ['99', 60_000],
+    ['600001', 60_000],
+    ['1.5', 60_000],
+    ['', 60_000],
+    ['100', 100],
+    ['300', 300],
+    ['600000', 600_000],
+  ])('%j gives %d', (value, ms) => {
+    expect(txTimeoutMs({ IMPORT_TX_TIMEOUT_MS: value })).toBe(ms);
   });
 });
