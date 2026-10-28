@@ -170,7 +170,9 @@ describe('shift CSV import: dry run (SDD §22)', () => {
     expect(await shiftCount()).toBe(before);
   });
 
-  it('counts a changed row as an update for each replaced field', async () => {
+  it('counts a changed row as an update for each replaced field and writes nothing', async () => {
+    const stored = () => ctx.prisma.shift.findUniqueOrThrow({ where: { id: s2Id } });
+    const before = await stored();
     const res = await post(
       manager.cookie,
       csv(
@@ -178,6 +180,9 @@ describe('shift CSV import: dry run (SDD §22)', () => {
       ),
     );
     expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
+    const after = await stored();
+    expect(after.version).toBe(before.version);
+    expect(after.updatedAt).toEqual(before.updatedAt);
     for (const row of [
       'S-1,2027-01-11,08:00,16:30,Kitchen,A-1,Main,', // end
       'S-1,2027-01-11,08:00,16:00,Kitchen,,Main,', // unassigned
@@ -185,6 +190,35 @@ describe('shift CSV import: dry run (SDD §22)', () => {
     ]) {
       const r = await post(manager.cookie, csv(row));
       expect(r.body).toMatchObject({ counts: { create: 0, update: 1, unchanged: 0 }, errors: [] });
+    }
+  });
+
+  it("unescapes the export's ' guard: a stored -late / =x note re-imports as unchanged", async () => {
+    const make = (externalId: string, day: string, notes: string) =>
+      ctx.prisma.shift.create({
+        data: {
+          organizationId: orgId,
+          externalId,
+          startAt: new Date(`${day}T08:00:00Z`),
+          endAt: new Date(`${day}T12:00:00Z`),
+          notes,
+        },
+      });
+    const a = await make('U-1', '2027-03-02', '-late');
+    const b = await make('U-2', '2027-03-03', "'=x");
+    try {
+      const res = await post(
+        manager.cookie,
+        csv("U-1,2027-03-02,09:00,13:00,,,,'-late", "U-2,2027-03-03,09:00,13:00,,,,''=x"),
+      );
+      expect(res.body).toEqual({
+        dryRun: true,
+        counts: { create: 0, update: 0, unchanged: 2 },
+        errors: [],
+        warnings: [],
+      });
+    } finally {
+      await ctx.prisma.shift.deleteMany({ where: { id: { in: [a.id, b.id] } } });
     }
   });
 
@@ -466,6 +500,7 @@ describe('shift CSV import: dry run (SDD §22)', () => {
     ]);
     expect(res.body.counts).toEqual({ create: 0, update: 1, unchanged: 0 });
     expect(JSON.stringify(res.body)).not.toContain(foreignMemberId);
+    expect(JSON.stringify(res.body)).not.toContain(foreignShiftId);
     const foreign = await ctx.prisma.shift.findUniqueOrThrow({ where: { id: foreignShiftId } });
     expect(foreign.version).toBe(1);
   });
@@ -1047,7 +1082,8 @@ describe('shift CSV import: apply (SDD §22)', () => {
       for (;;) {
         const [{ n: waiting }] = await ctx.prisma.$queryRaw<{ n: number }[]>`
           SELECT count(*)::int AS n FROM pg_stat_activity
-           WHERE wait_event_type = 'Lock' AND datname = current_database()`;
+           WHERE wait_event_type = 'Lock' AND datname = current_database()
+             AND pid <> pg_backend_pid() AND query ILIKE '%shifts%'`;
         if (waiting > 0) break;
         if (Date.now() > until) throw new Error('PATCH never blocked');
         await new Promise((r) => setTimeout(r, 20));
