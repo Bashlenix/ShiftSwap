@@ -477,6 +477,8 @@ describe('in-app notifications', () => {
           recipientMembershipId: lukas.membershipId,
           type: 'MEMBER_DEACTIVATED',
           payload: { offerId: 'legacy-no-ids' },
+          // As production writes it: in-app only, so never left for the mailer.
+          emailDispatchedAt: new Date(),
         },
       });
       const row = (await listFor(lukas)).find((n) => n.payload.offerId === 'legacy-no-ids');

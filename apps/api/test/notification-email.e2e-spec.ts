@@ -85,7 +85,10 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
   /** Empties the outbox (rows left by other spec files) and the captured mails. */
   const drain = async () => {
     // Loop on rows, not on the return value: a batch of skipped recipients returns 0.
-    while ((await pending()).length > 0) await mailer.dispatchPending(1000);
+    for (let i = 0; (await pending()).length > 0; i++) {
+      if (i >= 50) throw new Error('drain: outbox still not empty after 50 dispatch batches');
+      await mailer.dispatchPending(1000);
+    }
     mail.sent.length = 0;
   };
 
@@ -383,7 +386,7 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
       const { seller, taker, time } = await acceptedGiveAway();
       const lookup = jest
         .spyOn(notificationNames, 'resolveNames')
-        .mockRejectedValue(new Error('db down'));
+        .mockRejectedValue(Object.assign(new Error('db down'), { code: 'P1001' }));
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       try {
         const rows = await pending();
@@ -392,7 +395,8 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
         expect(mail.sent.filter((s) => s.to === to).map((s) => s.subject)).toContain(
           `${orgName}: Someone accepted your offer for ${time}`,
         );
-        expect(warn).toHaveBeenCalledWith({ orgId });
+        // IDs and the error code only: never the message text.
+        expect(warn).toHaveBeenCalledWith({ orgId, error: 'P1001' });
       } finally {
         lookup.mockRestore();
         warn.mockRestore();

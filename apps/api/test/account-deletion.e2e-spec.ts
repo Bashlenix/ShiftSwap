@@ -56,7 +56,6 @@ describe('DELETE /api/v1/me (account deletion, FR-23, SDD §27/§35)', () => {
     await app?.close();
   });
 
-  // Many sign-ups plus a mail-outbox drain: slower than jest's 5 s default on CI runners.
   it('anonymises the user, deactivates every membership and signs the user out', async () => {
     const { orgId: orgA } = await makeOrg(ctx.prisma, { offerLeadTimeMin: LEAD_MIN });
     const { orgId: orgB } = await makeOrg(ctx.prisma, { offerLeadTimeMin: LEAD_MIN });
@@ -103,7 +102,10 @@ describe('DELETE /api/v1/me (account deletion, FR-23, SDD §27/§35)', () => {
       ctx.prisma.notification.count({
         where: { emailDispatchedAt: null, type: { not: 'MEMBER_DEACTIVATED' } },
       });
-    while ((await undispatched()) > 0) await mailer.dispatchPending(1000);
+    for (let i = 0; (await undispatched()) > 0; i++) {
+      if (i >= 50) throw new Error('outbox still not empty after 50 dispatch batches');
+      await mailer.dispatchPending(1000);
+    }
     mail.sent.length = 0;
     const t0 = new Date();
 
@@ -198,7 +200,7 @@ describe('DELETE /api/v1/me (account deletion, FR-23, SDD §27/§35)', () => {
         expect(part).not.toContain(oldEmail);
       }
     }
-  }, 30_000);
+  });
 
   it('lets the old email sign up again as a new user', async () => {
     const { orgId } = await makeOrg(ctx.prisma);

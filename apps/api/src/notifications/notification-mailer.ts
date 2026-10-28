@@ -49,10 +49,11 @@ export class NotificationMailer {
     for (const [orgId, payloads] of byOrg) {
       try {
         names.set(orgId, await resolveNames(this.prisma, orgId, payloads));
-      } catch {
+      } catch (err) {
         // The rows are already claimed (at most once): send them with the generic copy rather
-        // than lose them. IDs only in the log.
-        this.logger.warn({ orgId });
+        // than lose them. IDs and the error code/name only in the log, never its message.
+        const e = err as { code?: unknown; name?: unknown } | null;
+        this.logger.warn({ orgId, error: String(e?.code ?? e?.name ?? 'unknown') });
         names.set(orgId, new Map());
       }
     }
