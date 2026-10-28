@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { DateTime } from 'luxon';
+import { notificationText } from '@shiftswap/shared';
 import { OffersService } from '../src/offers/offers.service';
 import { api, createTestApp, makeMember, makeOrg, type TestCtx } from './helpers/test-app';
 
@@ -192,6 +193,14 @@ describe('offer approval, rejection, shift side effects and expiry', () => {
       });
       expect((await shift(sid)).assignedMembershipId).toBe(anna.membershipId);
       expect(await offer(oid)).toMatchObject({ status: 'OPEN', version: 1 });
+      // The candidate's notification says why: they can no longer take the shift.
+      const feed = await api(app, lukas.cookie).get(`/api/v1/orgs/${orgId}/notifications`);
+      const note = feed.body.items.find(
+        (i: { type: string; payload: { offerId?: string } }) =>
+          i.type === 'ACCEPTANCE_INVALIDATED' && i.payload.offerId === oid,
+      );
+      expect(note.payload.reason).toBe('RECHECK_FAILED');
+      expect(notificationText(note, 'UTC')).toMatch(/^You can no longer take .+ shift .+\.$/);
       const audit = await ctx.prisma.auditLog.count({
         where: { organizationId: orgId, action: 'acceptance.invalidated', entityId: acc.id },
       });

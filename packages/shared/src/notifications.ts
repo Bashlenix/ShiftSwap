@@ -22,7 +22,7 @@ export interface NotificationPayload {
   kind?: OfferKind;
   role?: 'owner' | 'candidate' | 'selected' | 'notSelected' | 'manager' | 'eligible';
   /** Why an ACCEPTANCE_INVALIDATED happened when the offer itself is gone (a code, not text). */
-  reason?: 'OWNER_DEACTIVATED';
+  reason?: 'OWNER_DEACTIVATED' | 'RECHECK_FAILED';
   /** Who caused the event. Absent when the system did (expiry). */
   actorMembershipId?: string;
   /** The give-away's original owner. Absent for open shifts. */

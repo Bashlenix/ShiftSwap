@@ -24,9 +24,13 @@ export function notificationText(
   n: Pick<NotificationDto, 'type' | 'payload'> & { names?: NotificationNames },
   timezone: string,
 ): string {
-  const { shiftStartAt, shiftEndAt, role, reason, kind } = n.payload ?? {};
+  const { shiftStartAt, shiftEndAt, role, reason, kind, actorMembershipId, subjectMembershipId } =
+    n.payload ?? {};
   const names = n.names ?? {};
   if (n.type === 'MEMBER_DEACTIVATED') {
+    // Account deletion (FR-23): the member deactivated themselves; never "X deactivated X".
+    if (actorMembershipId && actorMembershipId === subjectMembershipId)
+      return 'A member deleted their account. Their future shifts were reposted as open shifts.';
     return pick(
       names,
       ['actor', 'subject'],
@@ -129,6 +133,13 @@ export function notificationText(
       }
       return FALLBACK;
     case 'ACCEPTANCE_INVALIDATED':
+      if (reason === 'RECHECK_FAILED')
+        return pick(
+          names,
+          ['owner'],
+          (x) => `You can no longer take ${x.owner}'s shift ${time}.`,
+          `You can no longer take the shift ${time}.`,
+        );
       // The give-away was cancelled (SDD §17); its shift may have been reposted as open.
       if (reason === 'OWNER_DEACTIVATED')
         return pick(

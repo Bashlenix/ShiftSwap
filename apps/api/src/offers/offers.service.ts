@@ -592,7 +592,7 @@ export class OffersService {
           org.orgId,
           [acceptance.membershipId],
           'ACCEPTANCE_INVALIDATED',
-          offerPayload(offer, shift, 'candidate'),
+          { ...offerPayload(offer, shift, 'candidate'), reason: 'RECHECK_FAILED' },
           org.membershipId,
         );
         return { ok: false as const, failedRules };

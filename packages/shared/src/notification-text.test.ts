@@ -198,6 +198,28 @@ describe('notificationText', () => {
     );
   });
 
+  it('MEMBER_DEACTIVATED self-deletion uses the account-deletion copy, named or not', () => {
+    const self = { actorMembershipId: 'm1', subjectMembershipId: 'm1' };
+    const expected =
+      'A member deleted their account. Their future shifts were reposted as open shifts.';
+    expect(text('MEMBER_DEACTIVATED', 'manager', NAMES, self)).toBe(expected);
+    expect(text('MEMBER_DEACTIVATED', 'manager', {}, self)).toBe(expected);
+    const other = { actorMembershipId: 'm2', subjectMembershipId: 'm1' };
+    expect(text('MEMBER_DEACTIVATED', 'manager', NAMES, other)).toBe(
+      'Lukas Wolf deactivated Anna Roth. Their future shifts were reposted as open shifts.',
+    );
+  });
+
+  it('ACCEPTANCE_INVALIDATED RECHECK_FAILED says the member can no longer take the shift', () => {
+    const extra = { reason: 'RECHECK_FAILED' as const };
+    expect(text('ACCEPTANCE_INVALIDATED', 'candidate', NAMES, extra)).toBe(
+      `You can no longer take Mia Berg's shift ${T}.`,
+    );
+    expect(text('ACCEPTANCE_INVALIDATED', 'candidate', {}, extra)).toBe(
+      `You can no longer take the shift ${T}.`,
+    );
+  });
+
   it('never crashes on unknown combinations or missing times', () => {
     expect(text('OFFER_CREATED', 'owner')).toBe('You have a new notification.');
     expect(text('OFFER_APPROVED')).toBe('You have a new notification.');

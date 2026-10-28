@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { notificationText } from '@shiftswap/shared';
 import { AccountModule } from '../src/account/account.module';
 import type { Prisma } from '../src/generated/prisma/client';
 import { InvitesService } from '../src/invites/invites.service';
@@ -176,6 +177,14 @@ describe('DELETE /api/v1/me (account deletion, FR-23, SDD §27/§35)', () => {
       [ada.membershipId, bea.membershipId].sort(),
     );
     expect(deact.every((r) => r.emailDispatchedAt !== null)).toBe(true);
+    // Self-deletion copy: the manager's row never reads "Deleted user deactivated Deleted user".
+    const feed = await api(app, ada.cookie).get(`/api/v1/orgs/${orgA}/notifications`);
+    expect(feed.status).toBe(200);
+    const deactRow = feed.body.items.find((i: { type: string }) => i.type === 'MEMBER_DEACTIVATED');
+    expect(deactRow).toBeDefined();
+    expect(notificationText(deactRow, 'UTC')).toBe(
+      'A member deleted their account. Their future shifts were reposted as open shifts.',
+    );
     const lukasIds = memberships.map((m) => m.id);
     expect(rows.filter((r) => lukasIds.includes(r.recipientMembershipId))).toEqual([]);
 
