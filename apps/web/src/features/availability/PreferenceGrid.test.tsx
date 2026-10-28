@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
@@ -47,6 +47,19 @@ describe('PreferenceGrid', () => {
     renderWithOrg(<PreferenceGrid />);
     await screen.findByRole('group', { name: 'Monday morning' });
     expect(screen.getByRole('columnheader', { name: 'Day' })).toBeInTheDocument();
+  });
+
+  it('"Try again" shows "Trying again…" and is disabled while refetching', async () => {
+    apiFetch.mockReset();
+    apiFetch.mockRejectedValueOnce(new Error('offline'));
+    let resolve!: (v: unknown) => void;
+    apiFetch.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    renderWithOrg(<PreferenceGrid />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    const busy = await screen.findByRole('button', { name: 'Trying again…' });
+    expect(busy).toBeDisabled();
+    await act(async () => resolve({ entries: [] }));
+    expect(await screen.findByRole('group', { name: 'Monday morning' })).toBeInTheDocument();
   });
 
   it('a load error offers "Try again", which refetches', async () => {
