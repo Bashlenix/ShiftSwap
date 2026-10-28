@@ -38,6 +38,7 @@ export function NotificationsPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeKey, setNoticeKey] = useState(0);
   const [pending, setPending] = useState(false);
   // Optimistically read ids, until the refetch confirms them; the ref stops double submits.
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(new Set());
@@ -77,6 +78,7 @@ export function NotificationsPage() {
     inFlight.current.add(id);
     setError(null);
     setNotice('Marked as read.');
+    setNoticeKey((k) => k + 1);
     setReadIds((prev) => new Set(prev).add(id));
     try {
       await apiSend('POST', orgApi(org, '/notifications/read'), { ids: [id] });
@@ -111,7 +113,7 @@ export function NotificationsPage() {
           </Button>
         }
       />
-      <Feedback error={error} notice={notice} />
+      <Feedback error={error} notice={notice} noticeKey={noticeKey} />
       {query.isError && <p role="alert">Could not load notifications. Please try again.</p>}
       {query.isPending && <p>Loading…</p>}
       {query.data && items.length === 0 && (
@@ -126,8 +128,10 @@ export function NotificationsPage() {
             return (
               <li
                 key={n.id}
+                // Focus lands here after "Mark as read" removes its button (never on body).
+                tabIndex={-1}
                 className={cn(
-                  'rounded-card border p-4 shadow-soft',
+                  'outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-card border p-4 shadow-soft',
                   unread
                     ? 'border-indigo-200 border-l-4 border-l-brand bg-indigo-50'
                     : 'border-slate-200 bg-surface',
@@ -155,7 +159,10 @@ export function NotificationsPage() {
                     size="sm"
                     className="mt-2"
                     aria-label={`Mark as read: ${text}`}
-                    onClick={() => void markOneRead(n.id)}
+                    onClick={(e) => {
+                      e.currentTarget.closest('li')?.focus();
+                      void markOneRead(n.id);
+                    }}
                   >
                     Mark as read
                   </Button>

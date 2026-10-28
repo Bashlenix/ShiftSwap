@@ -175,6 +175,30 @@ describe('NotificationsPage', () => {
       expect(screen.getByText('Marked as read.')).toBeVisible();
     });
 
+    it('moves focus to the item, never body, after Mark as read removes the button', async () => {
+      apiFetch.mockResolvedValue({ items: [item('a'), item('b')], nextCursor: null });
+      apiSend.mockResolvedValue(undefined);
+      renderWithOrg(<NotificationsPage />);
+      const [first] = await screen.findAllByRole('listitem');
+      await userEvent.click(within(first).getByRole('button', { name: /^Mark as read:/ }));
+      await waitFor(() => expect(within(first).queryByRole('button')).toBeNull());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(first);
+    });
+
+    it('announces every Mark as read, not just the first (fresh status node each time)', async () => {
+      apiFetch.mockResolvedValue({ items: [item('a'), item('b')], nextCursor: null });
+      apiSend.mockResolvedValue(undefined);
+      renderWithOrg(<NotificationsPage />);
+      const [first, second] = await screen.findAllByRole('listitem');
+      await userEvent.click(within(first).getByRole('button', { name: /^Mark as read:/ }));
+      const firstNotice = screen.getByText('Marked as read.');
+      await userEvent.click(within(second).getByRole('button', { name: /^Mark as read:/ }));
+      const secondNotice = screen.getByText('Marked as read.');
+      expect(secondNotice).not.toBe(firstNotice);
+      expect(firstNotice.isConnected).toBe(false);
+    });
+
     it('reverts and shows the error when the request fails', async () => {
       apiFetch.mockResolvedValue({ items: [item('a')], nextCursor: null });
       apiSend.mockRejectedValue(new Error('boom'));

@@ -11,11 +11,14 @@ import { cn } from '../lib/utils';
 export function Feedback({
   error,
   notice,
+  noticeKey,
   containerRef,
   collapse = false,
 }: {
   error: string | null;
   notice?: string | null;
+  /** Change to re-announce an identical notice: it remounts the message node. */
+  noticeKey?: number;
   containerRef?: Ref<HTMLDivElement>;
   collapse?: boolean;
 }) {
@@ -31,7 +34,11 @@ export function Feedback({
           {error}
         </p>
       )}
-      {!error && notice && <p className="text-sm text-success">{notice}</p>}
+      {!error && notice && (
+        <p key={noticeKey} className="text-sm text-success">
+          {notice}
+        </p>
+      )}
     </div>
   );
 }
