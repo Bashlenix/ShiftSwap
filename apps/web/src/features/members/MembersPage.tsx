@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, Search, UserPlus } from 'lucide-react';
 import type { DeactivationResult, MemberDto, SkillDto } from '@shiftswap/shared';
 import { useRef, useState } from 'react';
@@ -88,6 +88,7 @@ function MembersTable() {
   const members = useQuery({
     queryKey: ['members', org.organizationId, status],
     queryFn: () => apiFetch<MemberDto[]>(orgApi(org, `/members?status=${status}`)),
+    placeholderData: keepPreviousData,
   });
   const skills = useQuery({
     queryKey: ['skills', org.organizationId],
@@ -95,7 +96,10 @@ function MembersTable() {
     staleTime: 5 * 60_000,
   });
 
-  const skillLabel = (id: string) => skillNames([id]);
+  // Search and sort use real names only: while skills load (or for an unknown id) the
+  // display placeholder "…" must not match anything.
+  const skillById = new Map((skills.data ?? []).map((s) => [s.id, s.name]));
+  const skillLabel = (id: string) => skillById.get(id) ?? '';
   // At most 100 members, so no memoisation.
   const rows = members.data
     ? sortMembers(filterMembers(members.data, query, skillLabel), sort.key, sort.dir, skillLabel)
