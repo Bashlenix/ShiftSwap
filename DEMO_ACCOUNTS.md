@@ -35,4 +35,4 @@ Seeded shifts are relative to today (Europe/Berlin) and reset on every API start
     - A `shiftswap:<id>` value means the app's own internal id. Exports use it for rows without an `external_id`, so an exported file can be imported again. An unknown `shiftswap:` id, or one from another organisation, in `external_id` gives INVALID_FORMAT.
     - Overlapping shifts for the same person are an error (OVERLAP), within the file or against existing shifts. Imports never delete anything.
     - Export shifts as CSV (a date range of at most 366 days) from the same page.
-    - The sample files never touch Mia (`E-005`), so they still work after you deactivate her in step 6. A deactivated member in a file gives MEMBER_DEACTIVATED.
+    - The sample files never touch Mia (`E-005`), so they still work after you deactivate her in step 6. A deactivated member in the members file gives MEMBER_DEACTIVATED; a deactivated assignee in the shifts file gives ASSIGNEE_DEACTIVATED.
