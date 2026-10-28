@@ -49,7 +49,38 @@ describe('ExportSection', () => {
     await waitFor(() => expect(click).toHaveBeenCalled());
     expect(anchor().download).toBe('srv.csv');
     expect(anchor().href).toBe('blob:x');
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x'));
+  });
+
+  it('revokes the URL in a deferred callback, not synchronously after the click', async () => {
+    apiFetchBlob.mockResolvedValue({ blob: new Blob(['x']), filename: 'srv.csv' });
+    const deferred: (() => void)[] = [];
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 0 && String(fn).includes('revokeObjectURL')) {
+        deferred.push(fn);
+        return 0 as never;
+      }
+      return real(fn, ms);
+    }) as never);
+    renderWithOrg(<ExportSection />, MANAGER_ORG);
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    await waitFor(() => expect(deferred).toHaveLength(1));
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    deferred[0]();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x');
+  });
+
+  it('revokes the URL even when the click throws', async () => {
+    apiFetchBlob.mockResolvedValue({ blob: new Blob(['x']), filename: 'srv.csv' });
+    click.mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    renderWithOrg(<ExportSection />, MANAGER_ORG);
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x'));
   });
 
   it('falls back to a generated filename', async () => {
