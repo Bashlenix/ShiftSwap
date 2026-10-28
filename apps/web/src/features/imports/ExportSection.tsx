@@ -32,21 +32,27 @@ export function ExportSection() {
     inFlight.current = true;
     setBusy(true);
     setError(null);
+    let url: string | null = null;
     try {
       const { blob, filename } = await apiFetchBlob(
         orgApi(org, `/exports/shifts?from=${from}&to=${to}`),
       );
-      const url = URL.createObjectURL(blob);
+      const href = URL.createObjectURL(blob);
+      url = href;
       const link = document.createElement('a');
-      link.href = url;
+      link.href = href;
       link.download = filename ?? `shifts-${from}-to-${to}.csv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      // Revoke after the browser has started the download, and also when the click throws.
+      if (url) {
+        const done = url;
+        setTimeout(() => URL.revokeObjectURL(done), 0);
+      }
       inFlight.current = false;
       setBusy(false);
     }

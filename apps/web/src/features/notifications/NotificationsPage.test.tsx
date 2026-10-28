@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { notificationPath, type NotificationDto } from '@shiftswap/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MANAGER_ORG, renderWithOrg } from '../../test-utils';
 import { NotificationsPage } from './NotificationsPage';
+import { useUnreadCount } from './useUnreadCount';
 
 const apiFetch = vi.hoisted(() => vi.fn());
 const apiSend = vi.hoisted(() => vi.fn());
@@ -16,6 +17,7 @@ vi.mock('../../lib/api', async (orig) => ({
 const item = (id: string, over: Partial<NotificationDto> = {}): NotificationDto => ({
   id,
   type: 'OFFER_CREATED',
+  names: {},
   readAt: null,
   createdAt: '2026-10-20T10:00:00Z',
   payload: {
@@ -26,6 +28,10 @@ const item = (id: string, over: Partial<NotificationDto> = {}): NotificationDto 
   },
   ...over,
 });
+
+function Badge() {
+  return <span data-testid="badge">{useUnreadCount('org-1')}</span>;
+}
 
 describe('NotificationsPage', () => {
   beforeEach(() => {
@@ -112,18 +118,157 @@ describe('NotificationsPage', () => {
     expect(await screen.findByText('All notifications marked as read.')).toBeVisible();
   });
 
+  describe('mark a single notification as read', () => {
+    const TEXT = 'New shift available: Sat 24 Oct, 10:00–18:00.';
+
+    it('shows the button on unread items only', async () => {
+      apiFetch.mockResolvedValue({
+        items: [item('a'), item('b', { readAt: '2026-10-21T10:00:00Z' })],
+        nextCursor: null,
+      });
+      renderWithOrg(<NotificationsPage />);
+      await screen.findAllByRole('listitem');
+      const [unread, read] = screen.getAllByRole('listitem');
+      expect(within(unread).getByRole('button', { name: `Mark as read: ${TEXT}` })).toBeVisible();
+      expect(within(read).queryByRole('button')).toBeNull();
+    });
+
+    it('sends exactly the id, marks the item read and drops the badge by one', async () => {
+      let count = 2;
+      let readIds: string[] = [];
+      apiFetch.mockImplementation((path: string) =>
+        Promise.resolve(
+          path.endsWith('/unread-count')
+            ? { count }
+            : {
+                items: [
+                  item('a', { readAt: readIds.includes('a') ? '2026-10-21T10:00:00Z' : null }),
+                  item('b'),
+                ],
+                nextCursor: null,
+              },
+        ),
+      );
+      apiSend.mockImplementation(() => {
+        readIds = ['a'];
+        count = 1;
+        return Promise.resolve(undefined);
+      });
+      renderWithOrg(
+        <>
+          <Badge />
+          <NotificationsPage />
+        </>,
+      );
+      await waitFor(() => expect(screen.getByTestId('badge')).toHaveTextContent('2'));
+      const [first] = await screen.findAllByRole('listitem');
+      await userEvent.click(within(first).getByRole('button', { name: /^Mark as read:/ }));
+      expect(apiSend).toHaveBeenCalledTimes(1);
+      expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/notifications/read', {
+        ids: ['a'],
+      });
+      await waitFor(() => expect(screen.getByTestId('badge')).toHaveTextContent('1'));
+      const [firstAfter, second] = screen.getAllByRole('listitem');
+      expect(within(firstAfter).queryByRole('button')).toBeNull();
+      expect(within(firstAfter).queryByText('New')).toBeNull();
+      expect(within(second).getByRole('button', { name: /^Mark as read:/ })).toBeVisible();
+      expect(screen.getByText('Marked as read.')).toBeVisible();
+    });
+
+    it('moves focus to the item, never body, after Mark as read removes the button', async () => {
+      apiFetch.mockResolvedValue({ items: [item('a'), item('b')], nextCursor: null });
+      apiSend.mockResolvedValue(undefined);
+      renderWithOrg(<NotificationsPage />);
+      const [first] = await screen.findAllByRole('listitem');
+      await userEvent.click(within(first).getByRole('button', { name: /^Mark as read:/ }));
+      await waitFor(() => expect(within(first).queryByRole('button')).toBeNull());
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(first);
+    });
+
+    it('announces every Mark as read, not just the first (fresh status node each time)', async () => {
+      apiFetch.mockResolvedValue({ items: [item('a'), item('b')], nextCursor: null });
+      apiSend.mockResolvedValue(undefined);
+      renderWithOrg(<NotificationsPage />);
+      const [first, second] = await screen.findAllByRole('listitem');
+      await userEvent.click(within(first).getByRole('button', { name: /^Mark as read:/ }));
+      const firstNotice = screen.getByText('Marked as read.');
+      await userEvent.click(within(second).getByRole('button', { name: /^Mark as read:/ }));
+      const secondNotice = screen.getByText('Marked as read.');
+      expect(secondNotice).not.toBe(firstNotice);
+      expect(firstNotice.isConnected).toBe(false);
+    });
+
+    it('reverts and shows the error when the request fails', async () => {
+      apiFetch.mockResolvedValue({ items: [item('a')], nextCursor: null });
+      apiSend.mockRejectedValue(new Error('boom'));
+      renderWithOrg(<NotificationsPage />);
+      await userEvent.click(await screen.findByRole('button', { name: `Mark as read: ${TEXT}` }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Something went wrong. Please try again.',
+      );
+      expect(screen.getByRole('button', { name: `Mark as read: ${TEXT}` })).toBeEnabled();
+      expect(screen.getByText('New')).toBeVisible();
+      expect(screen.queryByText('Marked as read.')).toBeNull();
+    });
+
+    it('ignores a second click while the first is in flight', async () => {
+      apiFetch.mockResolvedValue({ items: [item('a')], nextCursor: null });
+      let release: () => void = () => {};
+      apiSend.mockReturnValue(new Promise<void>((r) => (release = r)));
+      renderWithOrg(<NotificationsPage />);
+      const button = await screen.findByRole('button', { name: `Mark as read: ${TEXT}` });
+      // Both clicks hit the same node before React re-renders, so only the ref guard can stop #2.
+      act(() => {
+        fireEvent.click(button);
+        fireEvent.click(button);
+      });
+      expect(apiSend).toHaveBeenCalledTimes(1);
+      // Optimistic state while the request is pending.
+      expect(screen.getByText('Marked as read.')).toBeVisible();
+      expect(screen.queryByText('New')).toBeNull();
+      await act(async () => release());
+    });
+
+    it('renders a hostile display name as literal text', async () => {
+      const evil = '<img src=x onerror=alert(1)>';
+      apiFetch.mockResolvedValue({
+        items: [
+          item('a', {
+            payload: { ...item('x').payload, kind: 'GIVE_AWAY' },
+            names: { owner: evil },
+          }),
+        ],
+        nextCursor: null,
+      });
+      const { container } = renderWithOrg(<NotificationsPage />);
+      expect(
+        await screen.findByText(`${evil} is offering their shift Sat 24 Oct, 10:00–18:00.`),
+      ).toBeVisible();
+      expect(container.querySelector('img')).toBeNull();
+    });
+  });
+
   it('loads more with the cursor', async () => {
     apiFetch.mockImplementation((path: string) =>
       Promise.resolve(
         path.includes('cursor=c1')
-          ? { items: [item('b', { type: 'OFFER_EXPIRED' })], nextCursor: null }
+          ? {
+              items: [
+                item('b', {
+                  type: 'OFFER_EXPIRED',
+                  payload: { ...item('x').payload, role: 'owner' },
+                }),
+              ],
+              nextCursor: null,
+            }
           : { items: [item('a')], nextCursor: 'c1' },
       ),
     );
     renderWithOrg(<NotificationsPage />);
     await screen.findByText(/New shift available/);
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(await screen.findByText(/The offer for .* expired\./)).toBeVisible();
+    expect(await screen.findByText(/Your offer for .* expired\./)).toBeVisible();
     expect(screen.getByText(/New shift available/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });

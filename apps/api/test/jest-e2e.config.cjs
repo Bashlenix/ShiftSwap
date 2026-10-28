@@ -7,5 +7,7 @@ module.exports = {
   rootDir: '..',
   testMatch: ['<rootDir>/test/**/*.e2e-spec.ts'],
   passWithNoTests: false,
+  // The suites share one database: never run two files at once, even without --runInBand.
+  maxWorkers: 1,
   globalSetup: '<rootDir>/test/setup-db.ts',
 };

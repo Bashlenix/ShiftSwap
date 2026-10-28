@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { notificationPath, notificationText, type NotificationDto } from '@shiftswap/shared';
 import { BellOff, CheckCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Feedback } from '../../components/Feedback';
 import { Button } from '../../components/ui/button';
@@ -38,7 +38,11 @@ export function NotificationsPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeKey, setNoticeKey] = useState(0);
   const [pending, setPending] = useState(false);
+  // Optimistically read ids, until the refetch confirms them; the ref stops double submits.
+  const [readIds, setReadIds] = useState<ReadonlySet<string>>(new Set());
+  const inFlight = useRef(new Set<string>());
 
   const key = ['notifications', org.organizationId];
   const query = useInfiniteQuery({
@@ -69,6 +73,32 @@ export function NotificationsPage() {
     }
   }
 
+  async function markOneRead(id: string) {
+    if (inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    setError(null);
+    setNotice('Marked as read.');
+    setNoticeKey((k) => k + 1);
+    setReadIds((prev) => new Set(prev).add(id));
+    try {
+      await apiSend('POST', orgApi(org, '/notifications/read'), { ids: [id] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: key }),
+        queryClient.invalidateQueries({ queryKey: unreadKey(org.organizationId) }),
+      ]);
+    } catch (err) {
+      setReadIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setNotice(null);
+      setError(errorMessage(err));
+    } finally {
+      inFlight.current.delete(id);
+    }
+  }
+
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
 
   return (
@@ -83,7 +113,7 @@ export function NotificationsPage() {
           </Button>
         }
       />
-      <Feedback error={error} notice={notice} />
+      <Feedback error={error} notice={notice} noticeKey={noticeKey} />
       {query.isError && <p role="alert">Could not load notifications. Please try again.</p>}
       {query.isPending && <p>Loading…</p>}
       {query.data && items.length === 0 && (
@@ -92,13 +122,16 @@ export function NotificationsPage() {
       {items.length > 0 && (
         <ul className="flex flex-col gap-2">
           {items.map((n) => {
-            const unread = n.readAt === null;
+            const unread = n.readAt === null && !readIds.has(n.id);
+            const text = notificationText(n, org.timezone);
             const link = linkFor(n, org.organizationId);
             return (
               <li
                 key={n.id}
+                // Focus lands here after "Mark as read" removes its button (never on body).
+                tabIndex={-1}
                 className={cn(
-                  'rounded-card border p-4 shadow-soft',
+                  'outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-card border p-4 shadow-soft',
                   unread
                     ? 'border-indigo-200 border-l-4 border-l-brand bg-indigo-50'
                     : 'border-slate-200 bg-surface',
@@ -110,7 +143,7 @@ export function NotificationsPage() {
                       New
                     </span>
                   )}
-                  {notificationText(n, org.timezone)}
+                  {text}
                 </p>
                 <p className="mt-1 flex flex-wrap gap-x-3 text-sm text-muted">
                   <span>{formatDateTime(n.createdAt, org.timezone)}</span>
@@ -120,6 +153,20 @@ export function NotificationsPage() {
                     </Link>
                   )}
                 </p>
+                {unread && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    aria-label={`Mark as read: ${text}`}
+                    onClick={(e) => {
+                      e.currentTarget.closest('li')?.focus();
+                      void markOneRead(n.id);
+                    }}
+                  >
+                    Mark as read
+                  </Button>
+                )}
               </li>
             );
           })}

@@ -1,6 +1,7 @@
 import { DateTime } from 'luxon';
 import type { PreferenceSlot, PreferenceValue } from '@shiftswap/shared';
 import type { AccessLevel } from '../generated/prisma/client';
+import { localInstant, startOfLocalDay } from '../common/local-time';
 
 export const DEMO_PASSWORD = 'ShiftSwap-Demo-2026';
 
@@ -277,20 +278,41 @@ export interface DemoNotification {
   /** Key of the shift whose offer the notification is about. */
   shift: string;
   role: 'owner' | 'manager' | 'eligible';
+  /** Email of the member who accepted (stored as actorMembershipId). */
+  actor?: string;
+  /** Email of the offer owner (stored as ownerMembershipId). */
+  owner?: string;
 }
 
 /** Unread in-app notifications, as if the seeded offers had just been created and accepted. */
 export const DEMO_NOTIFICATIONS: DemoNotification[] = [
-  { recipient: 'tom@shiftswap.test', type: 'ACCEPTANCE_RECEIVED', shift: 'L5', role: 'manager' },
-  { recipient: 'tom@shiftswap.test', type: 'ACCEPTANCE_RECEIVED', shift: 'L5', role: 'manager' },
+  {
+    recipient: 'tom@shiftswap.test',
+    type: 'ACCEPTANCE_RECEIVED',
+    shift: 'L5',
+    role: 'manager',
+    actor: 'lukas@shiftswap.test',
+    owner: 'anna@shiftswap.test',
+  },
+  {
+    recipient: 'tom@shiftswap.test',
+    type: 'ACCEPTANCE_RECEIVED',
+    shift: 'L5',
+    role: 'manager',
+    actor: 'mia@shiftswap.test',
+    owner: 'anna@shiftswap.test',
+  },
   { recipient: 'anna@shiftswap.test', type: 'OFFER_CREATED', shift: 'L3', role: 'eligible' },
 ];
 
 /** Org-local wall time (`today` + dayOffset days at HH:mm) as a UTC instant. */
 export function demoInstant(today: DateTime, dayOffset: number, hhmm: string, tz: string): Date {
+  const date = today.setZone(tz).plus({ days: dayOffset }).toISODate()!;
+  const exact = localInstant(date, hhmm, tz);
+  if (exact) return exact.toJSDate();
+  // Wall time skipped by a clock change: keep the elapsed time since the day started.
   const [hour, minute] = hhmm.split(':').map(Number);
-  const day = today.setZone(tz).startOf('day').plus({ days: dayOffset });
-  return day.set({ hour, minute }).toJSDate();
+  return new Date(startOfLocalDay(date, tz).toMillis() + (hour * 60 + minute) * 60_000);
 }
 
 export function demoShiftWindow(

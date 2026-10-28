@@ -12,9 +12,19 @@ export function isExternalIdRace(e: unknown): boolean {
 }
 
 /** Prisma P2028 because no pooled connection was free to start the transaction. Nothing ran. */
-function isTxStartTimeout(e: unknown): boolean {
+export function isTxStartTimeout(e: unknown): boolean {
   const err = e as { code?: unknown; message?: unknown } | null;
-  return /unable to start a transaction/i.test(String(err?.message ?? ''));
+  return err?.code === 'P2028' && /unable to start a transaction/i.test(String(err?.message ?? ''));
+}
+
+/** Pause before retry number `attempt` (1-based): 50 ms times the attempt. */
+export const retryBackoffMs = (attempt: number): number => 50 * attempt;
+
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** 503 for a file whose transaction never got a pooled connection (nothing ran). */
+export function busyError(): DomainError {
+  return new DomainError('SERVICE_UNAVAILABLE', 'The server is busy. Please try again.');
 }
 
 /**
@@ -50,4 +60,18 @@ export function tooLargeToApply(): DomainError {
     message: 'This file is too large to import at once. Split it into smaller files.',
   };
   return new DomainError('IMPORT_INVALID', 'The file cannot be imported', { rows: [row] });
+}
+
+/** Injection token: transaction timeout (ms) of the CSV appliers. Tests override it. */
+export const IMPORT_TX_TIMEOUT_MS = Symbol('IMPORT_TX_TIMEOUT_MS');
+export const DEFAULT_IMPORT_TX_TIMEOUT_MS = 60_000;
+
+/**
+ * Value of the test-only env var `IMPORT_TX_TIMEOUT_MS`: an integer of 100 to 600_000 ms, else
+ * the 60 s default.
+ */
+export function txTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.IMPORT_TX_TIMEOUT_MS;
+  const ms = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
+  return Number.isInteger(ms) && ms >= 100 && ms <= 600_000 ? ms : DEFAULT_IMPORT_TX_TIMEOUT_MS;
 }

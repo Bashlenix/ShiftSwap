@@ -5,14 +5,23 @@ import { IMPORT_MESSAGES, importMessage, warningMessage } from './import-message
 describe('import messages', () => {
   it('has plain-English copy for every row and file code', () => {
     for (const code of [...IMPORT_ROW_CODES, ...IMPORT_FILE_CODES]) {
-      expect(IMPORT_MESSAGES[code], code).toBeTruthy();
-      expect(IMPORT_MESSAGES[code]).not.toMatch(/^[A-Z_]+$/);
+      // OVERLAP is only ever a whole-row error, so the server message always words it.
+      if (code === 'OVERLAP') continue;
+      const text = (IMPORT_MESSAGES as Record<string, string>)[code];
+      expect(text, code).toBeTruthy();
+      expect(text).not.toMatch(/^[A-Z_]+$/);
     }
+  });
+
+  it('has no shared copy for OVERLAP: the server message is used', () => {
+    expect(Object.hasOwn(IMPORT_MESSAGES, 'OVERLAP')).toBe(false);
   });
 
   it('falls back to the server message for an unknown code', () => {
     expect(importMessage({ code: 'NEW_THING', message: 'Server says no' })).toBe('Server says no');
-    expect(importMessage({ code: 'OVERLAP', message: 'ignored' })).toBe(IMPORT_MESSAGES.OVERLAP);
+    expect(importMessage({ code: 'OVERLAP', message: 'Server says overlap' })).toBe(
+      'Server says overlap',
+    );
   });
 
   it('words the admin-only and duplicate codes for both member and shift files', () => {

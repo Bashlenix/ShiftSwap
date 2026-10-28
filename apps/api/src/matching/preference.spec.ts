@@ -45,6 +45,61 @@ describe('touchedSlots', () => {
   });
 });
 
+describe('touchedSlots on DST transition days (Europe/Berlin)', () => {
+  const utc = (from: string, to: string) => ({
+    startAt: new Date(from),
+    endAt: new Date(to),
+  });
+
+  it('2026-10-25 (25 h day): walks every slot of the repeated hour day', () => {
+    // 00:00 CEST -> 2026-10-26 00:00 CET
+    expect(touchedSlots(utc('2026-10-24T22:00:00Z', '2026-10-25T23:00:00Z'), TZ)).toEqual([
+      'EVENING',
+      'MORNING',
+      'AFTERNOON',
+    ]);
+  });
+  it('2026-10-25: a shift across the repeated 02:00-03:00 hour stays in EVENING', () => {
+    // 02:30 CEST -> 02:30 CET
+    expect(touchedSlots(utc('2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z'), TZ)).toEqual([
+      'EVENING',
+    ]);
+  });
+  it('2026-10-25: boundaries land on local 05:00, not 24 h arithmetic', () => {
+    // ends 04:59 CET (03:59Z) -> still EVENING; 05:01 CET (04:01Z) -> MORNING too
+    expect(touchedSlots(utc('2026-10-24T23:00:00Z', '2026-10-25T03:59:00Z'), TZ)).toEqual([
+      'EVENING',
+    ]);
+    expect(touchedSlots(utc('2026-10-24T23:00:00Z', '2026-10-25T04:01:00Z'), TZ)).toEqual([
+      'EVENING',
+      'MORNING',
+    ]);
+  });
+  it('2027-03-28 (23 h day): overnight shift over the gap', () => {
+    // 01:30 CET -> 06:00 CEST
+    expect(touchedSlots(utc('2027-03-28T00:30:00Z', '2027-03-28T04:00:00Z'), TZ)).toEqual([
+      'EVENING',
+      'MORNING',
+    ]);
+  });
+  it('2027-03-28: boundaries land on local 05:00 CEST (03:00Z)', () => {
+    expect(touchedSlots(utc('2027-03-27T23:00:00Z', '2027-03-28T02:59:00Z'), TZ)).toEqual([
+      'EVENING',
+    ]);
+    expect(touchedSlots(utc('2027-03-27T23:00:00Z', '2027-03-28T03:01:00Z'), TZ)).toEqual([
+      'EVENING',
+      'MORNING',
+    ]);
+  });
+  it('2027-03-28: the whole 23 h day', () => {
+    expect(touchedSlots(utc('2027-03-27T23:00:00Z', '2027-03-28T22:00:00Z'), TZ)).toEqual([
+      'EVENING',
+      'MORNING',
+      'AFTERNOON',
+    ]);
+  });
+});
+
 describe('preferenceForShift', () => {
   it('returns PREFERRED for a matching preferred slot', () => {
     expect(

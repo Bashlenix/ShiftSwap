@@ -48,6 +48,9 @@ export function PreferenceGrid() {
     queryKey: key,
     queryFn: () => apiFetch<PreferenceGridDto>(orgApi(org, '/me/preferences')),
   });
+  // A refetch after a failure puts the query back to `pending`; keep the retry UI mounted so
+  // the button can show that it is working instead of flashing to "Loading…".
+  const failed = !query.data && (query.isError || query.errorUpdateCount > 0);
   const baseline = toMap(query.data?.entries ?? []);
   const current = (weekday: number, slot: PreferenceSlot): Choice => {
     const k = cellKey(weekday, slot);
@@ -105,11 +108,26 @@ export function PreferenceGrid() {
       <p className="text-sm text-muted">
         Preferences only affect ranking. To block a time, add unavailability above.
       </p>
-      {query.isPending && <p>Loading…</p>}
-      {query.isError && (
+      {/* Always mounted so changes are announced; the retry button stays focusable. */}
+      <div role="status">
+        {query.isPending && !failed && 'Loading preferences…'}
+        {failed && query.isFetching && 'Trying again…'}
+      </div>
+      {failed && (
         <div className="flex flex-col items-start gap-2">
-          <p role="alert">Could not load your preferences. Please try again.</p>
-          <Button type="button" variant="outline" onClick={() => void query.refetch()}>
+          {/* Removed while retrying so a second failure is a fresh, re-announced alert. */}
+          {!query.isFetching && (
+            <p role="alert">Could not load your preferences. Please try again.</p>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            aria-disabled={query.isFetching ? 'true' : undefined}
+            className={query.isFetching ? 'cursor-not-allowed opacity-50' : undefined}
+            onClick={() => {
+              if (!query.isFetching) void query.refetch();
+            }}
+          >
             Try again
           </Button>
         </div>

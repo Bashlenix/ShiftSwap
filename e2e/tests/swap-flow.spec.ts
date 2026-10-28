@@ -63,14 +63,17 @@ test("Tom approves Lukas for Anna's give-away", async ({ page }) => {
     );
     expect(search.ok()).toBe(true);
     const found = (await search.json()) as { messages?: { ID: string; Subject: string }[] };
-    const mail = found.messages?.find((m) => m.Subject.includes('You got the shift'));
+    const mail = found.messages?.find((m) =>
+      m.Subject.startsWith("Café Lindenhof: Tom Becker approved you for Anna Schmidt's shift"),
+    );
     expect(mail).toBeDefined();
     messageId = mail!.ID;
   }).toPass({ timeout: 20_000, intervals: [500, 1000, 2000] });
   const message = await page.request.get(`/mailpit/api/v1/message/${messageId}`);
   expect(message.ok()).toBe(true);
-  const body = (await message.json()) as { Text?: string };
+  const body = (await message.json()) as { Text?: string; HTML?: string };
   expect(body.Text ?? '').toContain('/me/shifts');
+  expect(body.HTML ?? '').toMatch(/<a href="[^"]*\/me\/shifts"[^>]*>Open ShiftSwap<\/a>/);
 });
 
 test('Lukas now has the shift Tom approved', async ({ page }) => {

@@ -17,7 +17,13 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         </div>
       </div>
       <div className="flex min-h-screen items-center justify-center p-4 sm:p-8">
-        <div className="w-full max-w-md">{children}</div>
+        <div className="w-full max-w-md">
+          {/* From md up the brand panel already shows the wordmark. */}
+          <div data-testid="mobile-wordmark" className="mb-6 md:hidden">
+            <Wordmark />
+          </div>
+          {children}
+        </div>
       </div>
     </main>
   );

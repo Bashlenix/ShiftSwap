@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { notificationText } from '@shiftswap/shared';
 import { AccountModule } from '../src/account/account.module';
 import type { Prisma } from '../src/generated/prisma/client';
 import { InvitesService } from '../src/invites/invites.service';
@@ -96,8 +97,15 @@ describe('DELETE /api/v1/me (account deletion, FR-23, SDD §27/§35)', () => {
     const mailer = app.get(NotificationMailer);
     const mail = app.get(MailService);
     const undispatched = () =>
-      ctx.prisma.notification.count({ where: { emailDispatchedAt: null } });
-    while ((await undispatched()) > 0) await mailer.dispatchPending(1000);
+      // MEMBER_DEACTIVATED rows are in-app only: the mailer never claims them, so they stay
+      // undispatched and would keep this loop spinning if an earlier suite left one behind.
+      ctx.prisma.notification.count({
+        where: { emailDispatchedAt: null, type: { not: 'MEMBER_DEACTIVATED' } },
+      });
+    for (let i = 0; (await undispatched()) > 0; i++) {
+      if (i >= 50) throw new Error('outbox still not empty after 50 dispatch batches');
+      await mailer.dispatchPending(1000);
+    }
     mail.sent.length = 0;
     const t0 = new Date();
 
@@ -171,6 +179,14 @@ describe('DELETE /api/v1/me (account deletion, FR-23, SDD §27/§35)', () => {
       [ada.membershipId, bea.membershipId].sort(),
     );
     expect(deact.every((r) => r.emailDispatchedAt !== null)).toBe(true);
+    // Self-deletion copy: the manager's row never reads "Deleted user deactivated Deleted user".
+    const feed = await api(app, ada.cookie).get(`/api/v1/orgs/${orgA}/notifications`);
+    expect(feed.status).toBe(200);
+    const deactRow = feed.body.items.find((i: { type: string }) => i.type === 'MEMBER_DEACTIVATED');
+    expect(deactRow).toBeDefined();
+    expect(notificationText(deactRow, 'UTC')).toBe(
+      'A member deleted their account. Their future shifts were reposted as open shifts.',
+    );
     const lukasIds = memberships.map((m) => m.id);
     expect(rows.filter((r) => lukasIds.includes(r.recipientMembershipId))).toEqual([]);
 

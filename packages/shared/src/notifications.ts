@@ -22,13 +22,30 @@ export interface NotificationPayload {
   kind?: OfferKind;
   role?: 'owner' | 'candidate' | 'selected' | 'notSelected' | 'manager' | 'eligible';
   /** Why an ACCEPTANCE_INVALIDATED happened when the offer itself is gone (a code, not text). */
-  reason?: 'OWNER_DEACTIVATED';
+  reason?: 'OWNER_DEACTIVATED' | 'RECHECK_FAILED';
+  /** Who caused the event. Absent when the system did (expiry). */
+  actorMembershipId?: string;
+  /** The give-away's original owner. Absent for open shifts. */
+  ownerMembershipId?: string;
+  /** The member an approval selected (OFFER_APPROVED only). */
+  selectedMembershipId?: string;
+  /** The member the event is about (MEMBER_DEACTIVATED only). */
+  subjectMembershipId?: string;
+}
+
+/** Current display names for the IDs in a payload; a key is missing when its ID is missing or unknown. */
+export interface NotificationNames {
+  actor?: string;
+  owner?: string;
+  selected?: string;
+  subject?: string;
 }
 
 export interface NotificationDto {
   id: string;
   type: NotificationType;
   payload: NotificationPayload;
+  names: NotificationNames;
   readAt: string | null;
   createdAt: string;
 }

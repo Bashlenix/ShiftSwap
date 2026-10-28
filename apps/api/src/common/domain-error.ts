@@ -21,6 +21,7 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   RATE_LIMITED: 429,
   IMPORT_INVALID: 422,
   INTERNAL: 500,
+  SERVICE_UNAVAILABLE: 503,
 };
 
 export class DomainError extends Error {

@@ -12,4 +12,13 @@ describe('DEMO_ACCOUNTS.md', () => {
   it('states the demo password', () => {
     expect(doc).toContain(DEMO_PASSWORD);
   });
+
+  it.each(['README.md', 'DEMO_ACCOUNTS.md'])(
+    '%s names both deactivated-person import errors',
+    (file) => {
+      const text = readFileSync(join(__dirname, '../../../../', file), 'utf8');
+      expect(text).toContain('MEMBER_DEACTIVATED');
+      expect(text).toContain('ASSIGNEE_DEACTIVATED');
+    },
+  );
 });

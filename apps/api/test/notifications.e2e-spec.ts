@@ -128,6 +128,8 @@ describe('in-app notifications', () => {
         shiftEndAt: s.endAt.toISOString(),
         kind: 'GIVE_AWAY',
         role: expect.any(String),
+        ownerMembershipId: owner.membershipId,
+        actorMembershipId: owner.membershipId,
       });
       expect(row.readAt).toBeNull();
     });
@@ -361,6 +363,199 @@ describe('in-app notifications', () => {
     });
   });
 
+  describe('people and resolved names', () => {
+    let anna: Member & { userId?: string };
+    let lukas: Member & { userId?: string };
+    let boss: Member;
+    const listFor = async (m: Member, oid = orgId) =>
+      (await api(app, m.cookie).get(`/api/v1/orgs/${oid}/notifications?limit=50`)).body.items as {
+        type: string;
+        payload: Record<string, string>;
+        names: Record<string, string>;
+      }[];
+    const forOffer = async (m: Member, type: string, offerId: string) =>
+      (await listFor(m)).filter((n) => n.type === type && n.payload.offerId === offerId);
+
+    beforeAll(async () => {
+      const mk = (name: string, level: 'EMPLOYEE' | 'MANAGER') =>
+        makeMember(ctx, orgId, { accessLevel: level, name, skillNames: ['Bar'] });
+      anna = await mk('Anna Schmidt', 'EMPLOYEE');
+      lukas = await mk('Lukas Wolf', 'EMPLOYEE');
+      boss = await mk('Mara Chef', 'MANAGER');
+    });
+
+    const offerBy = async (who: Member) => {
+      const shiftId = await makeShift(who.membershipId);
+      const res = await api(app, who.cookie).post(url()).send({ shiftId, kind: 'GIVE_AWAY' });
+      expect(res.status).toBe(201);
+      return res.body.id as string;
+    };
+
+    it('accept: owner row carries actor + owner IDs and resolved names', async () => {
+      const offerId = await offerBy(anna);
+      expect((await api(app, lukas.cookie).post(url(`/${offerId}/acceptances`))).status).toBe(201);
+      const [row] = await forOffer(anna, 'ACCEPTANCE_RECEIVED', offerId);
+      expect(row.payload.actorMembershipId).toBe(lukas.membershipId);
+      expect(row.payload.ownerMembershipId).toBe(anna.membershipId);
+      expect(row.names).toEqual({ actor: 'Lukas Wolf', owner: 'Anna Schmidt' });
+    });
+
+    it('create: owner ID is recorded, system actor adds none', async () => {
+      const offerId = await offerBy(anna);
+      const [row] = await forOffer(lukas, 'OFFER_CREATED', offerId);
+      expect(row.payload.actorMembershipId).toBe(anna.membershipId);
+      expect(row.payload.ownerMembershipId).toBe(anna.membershipId);
+      const expired = await offerBy(anna);
+      await ctx.prisma.offer.update({
+        where: { id: expired },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+      await app.get(OffersService).expireDue(new Date());
+      const [exp] = await forOffer(boss, 'OFFER_EXPIRED', expired);
+      expect(exp.payload.actorMembershipId).toBeUndefined();
+      expect(exp.names).toEqual({ owner: 'Anna Schmidt' });
+    });
+
+    it('approve: notSelected row names the selected member', async () => {
+      const offerId = await offerBy(anna);
+      const a1 = await api(app, lukas.cookie).post(url(`/${offerId}/acceptances`));
+      await api(app, e1.cookie).post(url(`/${offerId}/acceptances`));
+      const res = await api(app, boss.cookie)
+        .post(url(`/${offerId}/approve`))
+        .send({ acceptanceId: a1.body.id, version: 1 });
+      expect(res.status).toBe(200);
+      const [row] = await forOffer(e1, 'OFFER_APPROVED', offerId);
+      expect(row.payload.selectedMembershipId).toBe(lukas.membershipId);
+      expect(row.names.selected).toBe('Lukas Wolf');
+      expect(row.names.owner).toBe('Anna Schmidt');
+      expect(row.names.actor).toBe('Mara Chef');
+    });
+
+    it('deactivation: MEMBER_DEACTIVATED row names actor and subject', async () => {
+      const victim = await makeMember(ctx, orgId, {
+        accessLevel: 'EMPLOYEE',
+        name: 'Viktor Weg',
+      });
+      const res = await api(app, boss.cookie).post(
+        `/api/v1/orgs/${orgId}/members/${victim.membershipId}/deactivate`,
+      );
+      expect(res.status).toBe(200);
+      const rowsD = (await listFor(mgr)).filter(
+        (n) =>
+          n.type === 'MEMBER_DEACTIVATED' && n.payload.subjectMembershipId === victim.membershipId,
+      );
+      expect(rowsD).toHaveLength(1);
+      expect(rowsD[0].names).toEqual({ actor: 'Mara Chef', subject: 'Viktor Weg' });
+    });
+
+    it('renamed actor shows the new name; deleted account shows "Deleted user"', async () => {
+      const gone = await makeMember(ctx, orgId, {
+        accessLevel: 'EMPLOYEE',
+        name: 'Greta Gone',
+        skillNames: ['Bar'],
+      });
+      const offerId = await offerBy(anna);
+      await api(app, gone.cookie).post(url(`/${offerId}/acceptances`));
+      await ctx.prisma.membership.update({
+        where: { id: gone.membershipId },
+        data: { displayName: 'Greta Renamed' },
+      });
+      expect((await forOffer(anna, 'ACCEPTANCE_RECEIVED', offerId))[0].names.actor).toBe(
+        'Greta Renamed',
+      );
+      const del = await api(app, gone.cookie).delete('/api/v1/me').send({ confirm: 'DELETE' });
+      expect(del.status).toBe(204);
+      expect((await forOffer(anna, 'ACCEPTANCE_RECEIVED', offerId))[0].names.actor).toBe(
+        'Deleted user',
+      );
+    });
+
+    it('rows without IDs (or empty payloads) resolve to names: {}', async () => {
+      await ctx.prisma.notification.create({
+        data: {
+          organizationId: orgId,
+          recipientMembershipId: lukas.membershipId,
+          type: 'MEMBER_DEACTIVATED',
+          payload: { offerId: 'legacy-no-ids' },
+          // As production writes it: in-app only, so never left for the mailer.
+          emailDispatchedAt: new Date(),
+        },
+      });
+      const row = (await listFor(lukas)).find((n) => n.payload.offerId === 'legacy-no-ids');
+      expect(row?.names).toEqual({});
+    });
+
+    it('names resolve per org: same user, different displayName in each org', async () => {
+      const lukasUserId =
+        lukas.userId ??
+        (
+          await ctx.prisma.membership.findUniqueOrThrow({
+            where: { id: lukas.membershipId },
+          })
+        ).userId!;
+      const elsewhere = await ctx.prisma.membership.create({
+        data: {
+          organizationId: otherOrgId,
+          userId: lukasUserId,
+          displayName: 'Lukas Elsewhere',
+          accessLevel: 'EMPLOYEE',
+        },
+      });
+      const otherRecipient = await makeMember(ctx, otherOrgId, { accessLevel: 'EMPLOYEE' });
+      await ctx.prisma.notification.create({
+        data: {
+          organizationId: otherOrgId,
+          recipientMembershipId: otherRecipient.membershipId,
+          type: 'ACCEPTANCE_RECEIVED',
+          payload: { offerId: 'x-org', actorMembershipId: elsewhere.id },
+        },
+      });
+      // An ID from the other org never resolves in this org.
+      await ctx.prisma.notification.create({
+        data: {
+          organizationId: orgId,
+          recipientMembershipId: anna.membershipId,
+          type: 'ACCEPTANCE_RECEIVED',
+          payload: { offerId: 'foreign-id', actorMembershipId: elsewhere.id },
+        },
+      });
+      const there = (await listFor(otherRecipient, otherOrgId)).find(
+        (n) => n.payload.offerId === 'x-org',
+      );
+      expect(there?.names).toEqual({ actor: 'Lukas Elsewhere' });
+      const here = (await listFor(anna)).find((n) => n.payload.offerId === 'foreign-id');
+      expect(here?.names).toEqual({});
+      const offerId = await offerBy(anna);
+      await api(app, lukas.cookie).post(url(`/${offerId}/acceptances`));
+      expect((await forOffer(anna, 'ACCEPTANCE_RECEIVED', offerId))[0].names.actor).toBe(
+        'Lukas Wolf',
+      );
+    });
+
+    it('stored payloads hold only allowed keys: never a name or email', async () => {
+      const allowed = new Set([
+        'offerId',
+        'shiftId',
+        'shiftStartAt',
+        'shiftEndAt',
+        'kind',
+        'role',
+        'reason',
+        'actorMembershipId',
+        'ownerMembershipId',
+        'selectedMembershipId',
+        'subjectMembershipId',
+      ]);
+      const all = await ctx.prisma.notification.findMany({ where: { organizationId: orgId } });
+      expect(all.length).toBeGreaterThan(0);
+      for (const n of all) {
+        for (const k of Object.keys(n.payload as object))
+          expect([n.id, allowed.has(k)]).toEqual([n.id, true]);
+      }
+      expect(JSON.stringify(all.map((n) => n.payload))).not.toMatch(/Lukas|Anna|@shiftswap\.test/);
+    });
+  });
+
   describe('endpoints', () => {
     let reader: Member;
     const nUrl = (p = '') => `/api/v1/orgs/${orgId}/notifications${p}`;
@@ -411,6 +606,7 @@ describe('in-app notifications', () => {
       expect(Object.keys(p1.body.items[0]).sort()).toEqual([
         'createdAt',
         'id',
+        'names',
         'payload',
         'readAt',
         'type',

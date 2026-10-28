@@ -15,6 +15,7 @@ export class MembersModule {
       imports: [TenancyModule, OffersModule, NotificationsModule, DeactivationModule],
       controllers: [MembersController],
       providers: [MembersService, { provide: MEMBERS_ENV, useValue: env }],
+      exports: [MembersService],
     };
   }
 }

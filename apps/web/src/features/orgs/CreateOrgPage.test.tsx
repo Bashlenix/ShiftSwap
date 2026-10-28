@@ -43,6 +43,12 @@ describe('CreateOrgPage', () => {
     expect(tz).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 
+  it('shows the mobile wordmark with a single h1', () => {
+    renderPage();
+    expect(screen.getByTestId('mobile-wordmark')).toHaveClass('md:hidden');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
   it('creates the org, invalidates /me and navigates to it', async () => {
     apiSend.mockResolvedValue({ id: 'new-org' });
     const { router, invalidate } = renderPage();

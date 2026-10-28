@@ -46,6 +46,21 @@ describe('readCsv', () => {
     expect(readCsv('\n\n', COLS).errors[0].code).toBe('NO_HEADER');
   });
 
+  it('returns the default list separator ";" with NO_HEADER', () => {
+    expect(readCsv('', COLS).listSeparator).toBe(';');
+    expect(readCsv('\n\n', COLS).listSeparator).toBe(';');
+  });
+
+  it('keeps CRLF inside a quoted cell exactly as written, and normalises record endings', () => {
+    const r = readCsv(
+      'external_id,display_name,email\r\nA1,"Line1\r\nLine2",a@x.de\r\nA2,Jo,b@x.de\r\n',
+      COLS,
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.rows.map((x) => x.values.display_name)).toEqual(['Line1\r\nLine2', 'Jo']);
+    expect(r.rows.map((x) => x.line)).toEqual([2, 4]);
+  });
+
   it('reports TOO_MANY_ROWS above 5000 data rows', () => {
     const header = 'external_id,display_name,email\n';
     const ok = readCsv(header + 'a,b,c\n'.repeat(5000), COLS);

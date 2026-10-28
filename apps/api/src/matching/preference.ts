@@ -2,6 +2,7 @@ import { DateTime } from 'luxon';
 import type { PreferenceEntry, PreferenceSlot } from '@shiftswap/shared';
 import type { Preference } from './ranking';
 import type { Interval } from './types';
+import { localInstant } from '../common/local-time';
 
 /** Slot boundaries in org-local hours: MORNING 05-12, AFTERNOON 12-17, EVENING 17-05. */
 const BOUNDARY_HOURS = [5, 12, 17];
@@ -12,13 +13,21 @@ export function slotOf(localHour: number): PreferenceSlot {
   return 'EVENING';
 }
 
+/**
+ * The next slot boundary after `from`, via the deterministic local-time helper so DST days
+ * (23 h / 25 h) neither skip nor repeat a boundary. A boundary hour that does not exist in `tz`
+ * is skipped.
+ */
 function nextBoundary(from: DateTime): DateTime {
-  const day = from.startOf('day');
-  for (const h of BOUNDARY_HOURS) {
-    const candidate = day.set({ hour: h });
-    if (candidate > from) return candidate;
+  const zone = from.zoneName ?? 'UTC';
+  for (let dayShift = 0; dayShift < 3; dayShift++) {
+    const date = from.plus({ days: dayShift }).toISODate()!;
+    for (const h of BOUNDARY_HOURS) {
+      const candidate = localInstant(date, `${String(h).padStart(2, '0')}:00`, zone);
+      if (candidate && candidate > from) return candidate;
+    }
   }
-  return day.plus({ days: 1 }).set({ hour: BOUNDARY_HOURS[0] });
+  throw new Error(`No slot boundary found after ${from.toISO()} in ${zone}`);
 }
 
 function localStart(shift: Interval, tz: string): DateTime {

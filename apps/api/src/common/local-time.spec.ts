@@ -1,4 +1,4 @@
-import { localRangeToInstants } from './local-time';
+import { localRangeToInstants, startOfLocalDay } from './local-time';
 
 const TZ = 'Europe/Berlin';
 const hours = (r: ReturnType<typeof localRangeToInstants>) => {
@@ -148,5 +148,22 @@ describe('localRangeToInstants (org-local CSV times)', () => {
         error: 'INVALID_TIME',
       });
     });
+  });
+});
+
+describe('startOfLocalDay', () => {
+  const nows = ['2026-01-15T00:00:00Z', '2026-07-15T00:00:00Z', '2026-11-01T06:00:00Z'];
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['Europe/Berlin', '2026-10-25', '2026-10-24T22:00:00.000Z'], // fall-back day, midnight is fine
+    ['America/Havana', '2026-11-01', '2026-11-01T04:00:00.000Z'], // midnight happens twice: first
+    ['America/Havana', '2026-03-08', '2026-03-08T05:00:00.000Z'], // midnight skipped: 01:00
+    ['America/Sao_Paulo', '2018-11-04', '2018-11-04T03:00:00.000Z'], // midnight skipped: 01:00
+  ])('is the first instant of the day in %s on %s, whatever the current date', (tz, day, iso) => {
+    for (const now of nows) {
+      jest.spyOn(Date, 'now').mockReturnValue(new Date(now).getTime());
+      expect(startOfLocalDay(day, tz).toUTC().toISO()).toBe(iso);
+    }
   });
 });

@@ -25,6 +25,8 @@ export function errorMessage(
       return 'Someone else claimed this shift first.';
     case 'OFFER_EXPIRED':
       return 'This offer has expired.';
+    case 'SERVICE_UNAVAILABLE':
+      return 'The server is busy. Please try again.';
     case 'VERSION_CONFLICT':
       return 'This was changed by someone else. The page has been refreshed.';
     case 'OFFER_ALREADY_OPEN':

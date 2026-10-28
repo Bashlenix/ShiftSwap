@@ -247,7 +247,10 @@ describe('deactivate / reactivate members (FR-15, SDD §17)', () => {
     });
     const tomDeact = await notes(tom.membershipId, 'MEMBER_DEACTIVATED');
     expect(tomDeact).toHaveLength(1);
-    expect(tomDeact[0].payload).toEqual({});
+    expect(tomDeact[0].payload).toEqual({
+      actorMembershipId: maria.membershipId,
+      subjectMembershipId: anna.membershipId,
+    });
     expect(await notes(maria.membershipId, 'MEMBER_DEACTIVATED')).toHaveLength(0);
     expect(await notes(anna.membershipId, 'MEMBER_DEACTIVATED')).toHaveLength(0);
     const reposted = await ctx.prisma.offer.findMany({

@@ -59,6 +59,37 @@ describe('MembersPage', () => {
     else delete (navigator as { clipboard?: unknown }).clipboard;
   });
 
+  it('does not match the "…" placeholder while skill names are still loading', async () => {
+    apiFetch.mockImplementation((path: string) => {
+      if (path.includes('/skills')) return new Promise(() => {});
+      return Promise.resolve(people.filter((p) => p.status === 'ACTIVE'));
+    });
+    renderWithOrg(<MembersPage />, MANAGER_ORG);
+    await userEvent.type(await screen.findByLabelText('Search members'), '…');
+    expect(screen.getByText('No members match "…".')).toBeVisible();
+  });
+
+  it('keeps the search box and status mounted while "Show deactivated" reloads', async () => {
+    let finish!: (v: unknown) => void;
+    apiFetch.mockImplementation((path: string) => {
+      if (path.includes('/skills')) return Promise.resolve([{ id: 'sk1', name: 'Barista' }]);
+      if (path.includes('status=all')) return new Promise((r) => (finish = r));
+      return Promise.resolve(people.filter((p) => p.status === 'ACTIVE'));
+    });
+    renderWithOrg(<MembersPage />, MANAGER_ORG);
+    const search = await screen.findByLabelText('Search members');
+    await userEvent.type(search, 'anna');
+    await userEvent.click(screen.getByLabelText('Show deactivated'));
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(screen.getByLabelText('Search members')).toBe(search);
+    expect(search).toHaveValue('anna');
+    expect(screen.getByRole('status')).toBeVisible();
+    expect(screen.queryByText('Loading…')).toBeNull();
+    await waitFor(() => expect(screen.getByLabelText('Search members')).toBe(search));
+    finish(people);
+    expect(await screen.findByText('Showing 1 of 5 members')).toBeVisible();
+  });
+
   it('tells employees the page is for managers', () => {
     setup(TEST_ORG);
     expect(screen.getByText('Only managers can see this page.')).toBeVisible();

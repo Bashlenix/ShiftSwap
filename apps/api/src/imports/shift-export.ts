@@ -5,7 +5,7 @@ import { SHIFT_CSV_COLUMNS } from '@shiftswap/shared';
 import { DomainError } from '../common/domain-error';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { isLocalDate } from './local-time';
+import { isLocalDate, startOfLocalDay } from './local-time';
 
 /** Longest export range in days, both ends included. */
 export const MAX_EXPORT_DAYS = 366;
@@ -49,8 +49,11 @@ export class ShiftExporter {
 
   async csv(org: OrgContext, range: { from: string; to: string }): Promise<string> {
     const tz = org.timezone;
-    const start = DateTime.fromISO(range.from, { zone: tz }).startOf('day');
-    const end = DateTime.fromISO(range.to, { zone: tz }).plus({ days: 1 }).startOf('day');
+    const start = startOfLocalDay(range.from, tz);
+    const end = startOfLocalDay(
+      DateTime.fromISO(range.to, { zone: 'UTC' }).plus({ days: 1 }).toISODate()!,
+      tz,
+    );
     const shifts = await this.prisma.shift.findMany({
       where: {
         organizationId: org.orgId,
