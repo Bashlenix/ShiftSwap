@@ -280,22 +280,25 @@ describe('shift CSV export (SDD §22)', () => {
       endAt: '2026-10-25T05:00:00Z',
       externalId: 'DST-1',
     });
-    const text = await exportText('2026-10-25', '2026-10-25');
-    expect(rows(text)).toEqual([
-      expect.objectContaining({
-        external_id: 'DST-1',
-        date: '2026-10-25',
-        start: '02:30',
-        end: '06:00',
-      }),
-    ]);
-    const res = await dryRun(text);
-    expect(res.body).toEqual({
-      dryRun: true,
-      counts: { create: 0, update: 0, unchanged: 1 },
-      errors: [],
-      warnings: [],
-    });
-    await ctx.prisma.shift.delete({ where: { id: s.id } });
+    try {
+      const text = await exportText('2026-10-25', '2026-10-25');
+      expect(rows(text)).toEqual([
+        expect.objectContaining({
+          external_id: 'DST-1',
+          date: '2026-10-25',
+          start: '02:30',
+          end: '06:00',
+        }),
+      ]);
+      const res = await dryRun(text);
+      expect(res.body).toEqual({
+        dryRun: true,
+        counts: { create: 0, update: 0, unchanged: 1 },
+        errors: [],
+        warnings: [],
+      });
+    } finally {
+      await ctx.prisma.shift.delete({ where: { id: s.id } });
+    }
   });
 });
