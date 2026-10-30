@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # gitleaks lists the PR's commits; a private repo needs this to allow it.
+  pull-requests: read
 
 jobs:
   checks:
