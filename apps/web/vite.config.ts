@@ -42,5 +42,12 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
+    coverage: {
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/test-*', 'src/main.tsx'],
+      reporter: ['text-summary', 'lcov'],
+      // Floors, not targets: CI fails when coverage drops below them.
+      thresholds: { lines: 90, statements: 90, functions: 90, branches: 85 },
+    },
   },
 });

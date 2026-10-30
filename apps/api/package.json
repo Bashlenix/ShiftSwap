@@ -7,6 +7,7 @@
     "build": "prisma generate && nest build",
     "start": "node dist/main.js",
     "test": "jest",
+    "test:coverage": "jest --config test/jest-coverage.config.cjs",
     "test:e2e": "jest --config test/jest-e2e.config.cjs --runInBand",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "postinstall": "prisma generate",

@@ -40,9 +40,22 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
-      - name: API database tests
-        run: npm run test:e2e -w @shiftswap/api
+      - name: Web and shared unit tests with coverage
+        run: |
+          npm run test:coverage -w @shiftswap/shared
+          npm run test:coverage -w @shiftswap/web
+      - name: API unit and database tests with coverage
+        run: npm run test:coverage -w @shiftswap/api
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            apps/api/coverage/
+            apps/web/coverage/
+            packages/shared/coverage/
+          if-no-files-found: ignore
       - run: npm audit --audit-level=critical
       - uses: gitleaks/gitleaks-action@v2
         env:
@@ -97,7 +110,7 @@ jobs:
           npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . sh -c 'command -v sshd || ls /usr/local/share/ssh-init.sh'
       - name: Smoke test
         env:
-          SMOKE_FORWARDER: "true"
+          SMOKE_FORWARDER: 'true'
         run: scripts/smoke-stack.sh
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium

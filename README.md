@@ -80,6 +80,12 @@ npm run test:e2e -w @shiftswap/api
 
 With `DB_PORT=5433`, also set `DATABASE_URL=postgresql://shiftswap:shiftswap@localhost:5433/shiftswap` for the last command (it creates and uses a separate `shiftswap_test` database).
 
+`npm run test:coverage` runs all of the above with coverage, as CI does. Like `test:e2e`, it needs the database (and the same `DATABASE_URL` with `DB_PORT=5433`). Each workspace fails below 90% lines, statements and functions or 85% branches; the floors live in `apps/api/test/jest-coverage.config.cjs`, `apps/web/vite.config.ts` and `packages/shared/vitest.config.ts`. Reports land in `coverage/` of each workspace.
+
+### Git hooks
+
+`npm ci` (or `npm install`) installs them (Husky). Before a commit, staged files are linted and formatted (`lint-staged`). Before a push, `npm run typecheck` and `npm test` run. Skip once with `--no-verify`.
+
 ## Docs
 
 See [docs/sdd.md](docs/sdd.md) for the full software design document.
