@@ -1,0 +1,3 @@
+# Fast checks only; database tests run in CI.
+npm run typecheck
+npm test
