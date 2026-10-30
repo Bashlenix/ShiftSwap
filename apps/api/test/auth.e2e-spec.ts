@@ -1,4 +1,4 @@
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createApp } from '../src/app.factory';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -23,6 +23,13 @@ describe('auth + /me', () => {
   afterAll(async () => {
     await app?.close();
   });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  const watchWarn = () => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  /** Security events never contain the user's email or the request origin. */
+  const expectNotLogged = (warn: jest.SpyInstance, text: string) =>
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(text);
 
   async function signUp(): Promise<{ email: string; cookie: string; id: string; ip: string }> {
     const ip = nextIp();
@@ -121,27 +128,39 @@ describe('auth + /me', () => {
     await request(app.getHttpServer()).get('/api/v1/me').expect(401);
   });
 
-  it('wrong password is 401', async () => {
+  it('wrong password is 401 and logs LOGIN_FAILED', async () => {
     const { email, ip } = await signUp();
+    const warn = watchWarn();
     await request(app.getHttpServer())
       .post('/api/auth/sign-in/email')
       .set('Origin', ORIGIN)
       .set('X-Forwarded-For', ip)
       .send({ email, password: 'not-the-password' })
       .expect(401);
+    expect(warn).toHaveBeenCalledWith({ securityEvent: 'LOGIN_FAILED' });
+    expectNotLogged(warn, email);
   });
 
-  it('sign-in from an untrusted origin is 403', async () => {
+  it('sign-in from an untrusted origin is 403 and logs ORIGIN_BLOCKED', async () => {
     const { email } = await signUp();
+    const warn = watchWarn();
     await request(app.getHttpServer())
       .post('/api/auth/sign-in/email')
       .set('Origin', 'https://evil.example')
       .send({ email, password: PASSWORD })
       .expect(403);
+    expect(warn).toHaveBeenCalledWith({
+      securityEvent: 'ORIGIN_BLOCKED',
+      method: 'POST',
+      path: '/api/auth/sign-in/email',
+    });
+    expectNotLogged(warn, 'evil.example');
+    expectNotLogged(warn, email);
   });
 
   it('throttles repeated wrong-password sign-ins from one client with 429', async () => {
     const { email, ip } = await signUp();
+    const warn = watchWarn();
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) {
       const res = await request(app.getHttpServer())
@@ -153,6 +172,12 @@ describe('auth + /me', () => {
     }
     expect(statuses).toContain(429);
     expect(statuses[0]).toBe(401);
+    expect(warn).toHaveBeenCalledWith({
+      securityEvent: 'RATE_LIMITED',
+      method: 'POST',
+      path: '/api/auth/sign-in/email',
+    });
+    expectNotLogged(warn, email);
     // A different client is not affected.
     await request(app.getHttpServer())
       .post('/api/auth/sign-in/email')

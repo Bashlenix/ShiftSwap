@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import type { AccessLevel } from '@shiftswap/shared';
 import type { AuthedRequest } from '../auth/session.guard';
 import { DomainError } from '../common/domain-error';
+import { logSecurityEvent } from '../common/security-events';
 import { PrismaService } from '../prisma/prisma.service';
 import { MIN_ACCESS_KEY } from './min-access.decorator';
 import { toOrgContext } from './org-context';
@@ -38,7 +39,10 @@ export class OrgGuard implements CanActivate {
       where: { organizationId: orgId, userId: user.id, status: 'ACTIVE' },
       include: { organization: true },
     });
-    if (!membership) throw new DomainError('NOT_FOUND', 'Not found');
+    if (!membership) {
+      logSecurityEvent({ securityEvent: 'ORG_ACCESS_DENIED', userId: user.id, orgId });
+      throw new DomainError('NOT_FOUND', 'Not found');
+    }
 
     const required =
       this.reflector.getAllAndOverride<AccessLevel | undefined>(MIN_ACCESS_KEY, [
@@ -46,6 +50,12 @@ export class OrgGuard implements CanActivate {
         context.getClass(),
       ]) ?? 'EMPLOYEE';
     if (RANK[membership.accessLevel] < RANK[required]) {
+      logSecurityEvent({
+        securityEvent: 'ACCESS_LEVEL_DENIED',
+        userId: user.id,
+        orgId,
+        required,
+      });
       throw new DomainError('FORBIDDEN', 'Insufficient access level');
     }
 

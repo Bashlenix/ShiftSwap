@@ -1,4 +1,4 @@
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import { createOfferSchema } from '@shiftswap/shared';
 import { renderError } from '../src/common/error.filter';
 import { ZodBody } from '../src/common/zod-body.pipe';
@@ -9,7 +9,7 @@ describe('tenancy + directory', () => {
   let app: INestApplication;
   let orgA: string;
   let orgB: string;
-  let employee: { membershipId: string; cookie?: string };
+  let employee: { membershipId: string; userId?: string; cookie?: string };
   let manager: { membershipId: string; cookie?: string };
   let deactivated: { membershipId: string; cookie?: string };
 
@@ -38,14 +38,22 @@ describe('tenancy + directory', () => {
     await app?.close();
   });
 
+  afterEach(() => jest.restoreAllMocks());
+
   it('member can list skills of own org, sorted by name', async () => {
     const res = await api(app, employee.cookie).get(`/api/v1/orgs/${orgA}/skills`).expect(200);
     expect(res.body.map((s: { name: string }) => s.name)).toEqual(['Aaa', 'Bar']);
   });
 
-  it('other org is 404 NOT_FOUND', async () => {
+  it('other org is 404 NOT_FOUND and logs ORG_ACCESS_DENIED', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const res = await api(app, employee.cookie).get(`/api/v1/orgs/${orgB}/skills`).expect(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
+    expect(warn).toHaveBeenCalledWith({
+      securityEvent: 'ORG_ACCESS_DENIED',
+      userId: employee.userId,
+      orgId: orgB,
+    });
   });
 
   it('non-uuid orgId is 404', async () => {
@@ -53,9 +61,16 @@ describe('tenancy + directory', () => {
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
-  it('employee cannot list members: 403 FORBIDDEN', async () => {
+  it('employee cannot list members: 403 FORBIDDEN, logs ACCESS_LEVEL_DENIED', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const res = await api(app, employee.cookie).get(`/api/v1/orgs/${orgA}/members`).expect(403);
     expect(res.body.error.code).toBe('FORBIDDEN');
+    expect(warn).toHaveBeenCalledWith({
+      securityEvent: 'ACCESS_LEVEL_DENIED',
+      userId: employee.userId,
+      orgId: orgA,
+      required: 'MANAGER',
+    });
   });
 
   it('manager lists ACTIVE members sorted by name, placeholder has hasLogin false', async () => {
