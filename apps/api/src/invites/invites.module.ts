@@ -3,7 +3,10 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { InvitesController } from './invites.controller';
 import { InvitesService } from './invites.service';
 
-/** ThrottlerGuard is applied on InvitesController only (no APP_GUARD), so no other route is limited. */
+/**
+ * Registers the global ThrottlerModule. There is no APP_GUARD: only routes that add
+ * ClientIpThrottlerGuard are limited (invites, CSV imports, org creation).
+ */
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 20 }])],
   controllers: [InvitesController],

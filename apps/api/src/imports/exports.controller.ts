@@ -6,7 +6,7 @@ import { Org, type OrgContext } from '../tenancy/org-context.decorator';
 import { OrgGuard } from '../tenancy/org.guard';
 import { parseExportRange, ShiftExporter } from './shift-export';
 
-/** CSV exports (SDD §22). Not throttled: only imports are (SDD §26). */
+/** CSV exports (SDD §22). Not throttled: SDD §26 limits invites, imports and org signup. */
 @Controller('orgs/:orgId/exports')
 @UseGuards(SessionGuard, OrgGuard)
 @MinAccess('MANAGER')

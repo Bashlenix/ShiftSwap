@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 
-/** Shared by Better Auth's rate limiter and the invite throttler so both bucket the same client. */
+/** Shared by Better Auth's rate limiter and the per-IP throttler guard so both bucket the same client. */
 export const IP_ADDRESS_HEADERS = ['x-forwarded-for'];
 /** Loopback proxy hops (the web proxy) are skipped; CIDRs 127.0.0.0/8 and ::1. */
 export const TRUSTED_PROXIES = ['127.0.0.0/8', '::1'];
