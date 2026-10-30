@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { NotificationPayload } from '@shiftswap/shared';
-import { MailService } from '../mail/mail.service';
+import { MailService, type SendResult } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppOriginRegistry } from './app-origin';
 import { buildNotificationMail } from './notification-mail';
@@ -10,6 +10,8 @@ import { namesFor, resolveNames } from './notification-names';
  * Sends the emails for committed notification rows (the `notifications` table is the outbox).
  * At most once: rows are marked dispatched in their own short transaction BEFORE sending, so
  * overlapping dispatchers never send a row twice and a failed send is never retried (SDD §23).
+ * While the mail circuit is open nothing is claimed, and rows claimed but not yet tried when it
+ * opens are released, so an SMTP outage delays those emails instead of losing them.
  */
 @Injectable()
 export class NotificationMailer {
@@ -21,8 +23,9 @@ export class NotificationMailer {
     private readonly origins: AppOriginRegistry,
   ) {}
 
-  /** Returns the number of emails handed to MailService.send. */
+  /** Returns the number of emails MailService.send tried (sent or failed, not refused). */
   async dispatchPending(limit = 100): Promise<number> {
+    if (!this.mail.canSend()) return 0;
     const ids = await this.claim(limit);
     if (ids.length === 0) return 0;
 
@@ -60,13 +63,14 @@ export class NotificationMailer {
 
     const baseUrl = this.origins.baseUrl();
     let sent = 0;
-    for (const row of rows) {
+    for (const [i, row] of rows.entries()) {
       const user = row.recipient.user;
       // Recipient gone since the row was written: skip; the row stays marked dispatched.
       if (row.recipient.status !== 'ACTIVE' || !user || user.deletedAt) continue;
+      let result: SendResult;
       // One bad row (e.g. a malformed payload) must not cost the rest of the batch its emails.
       try {
-        await this.mail.send(
+        result = await this.mail.send(
           buildNotificationMail({
             to: user.email,
             orgName: row.organization.name,
@@ -79,13 +83,37 @@ export class NotificationMailer {
             recipientMembershipId: row.recipientMembershipId,
           }),
         );
-        sent++;
       } catch {
         // IDs only: never the address or the error message (it may contain either).
         this.logger.warn({ kind: row.type, recipientMembershipId: row.recipientMembershipId });
+        continue;
       }
+      if (result === 'refused') {
+        await this.release(rows.slice(i).map((r) => r.id));
+        break;
+      }
+      sent++;
     }
     return sent;
+  }
+
+  /**
+   * Hands never-tried rows back to the outbox; they were not sent, so this is no retry. If the
+   * update fails the rows stay marked dispatched and their emails are lost (at most once).
+   */
+  private async release(ids: string[]): Promise<void> {
+    try {
+      await this.prisma.$executeRaw`
+        UPDATE "notifications" SET email_dispatched_at = NULL WHERE id = ANY(${ids}::text[])`;
+      this.logger.warn({ released: ids.length, reason: 'circuit-open' });
+    } catch (err) {
+      const e = err as { code?: unknown; name?: unknown } | null;
+      this.logger.warn({
+        notReleased: ids,
+        reason: 'circuit-open',
+        error: String(e?.code ?? e?.name ?? 'unknown'),
+      });
+    }
   }
 
   /**

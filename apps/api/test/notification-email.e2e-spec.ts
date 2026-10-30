@@ -312,6 +312,59 @@ describe('notification emails (outbox dispatch, SDD §23)', () => {
     expect(await pending()).toEqual([]);
   });
 
+  describe('mail circuit open (SMTP outage)', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('claims nothing, so the rows wait for the circuit to close', async () => {
+      await giveAway([e1]);
+      const rows = await pending();
+      jest.spyOn(mail, 'canSend').mockReturnValue(false);
+      expect(await mailer.dispatchPending()).toBe(0);
+      expect(await pending()).toHaveLength(rows.length);
+      jest.restoreAllMocks();
+      expect(await mailer.dispatchPending()).toBe(rows.length);
+      expect(mail.sent).toHaveLength(rows.length);
+    });
+
+    it('opening mid-batch releases the untried rows; each email still goes out once', async () => {
+      await giveAway([e1]);
+      const rows = await pending();
+      expect(rows.length).toBeGreaterThan(1);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      // The first row is sent; the circuit opens before the second, so send refuses it untried.
+      const send = mail.send.bind(mail);
+      jest.spyOn(mail, 'send').mockImplementationOnce(send).mockResolvedValue('refused');
+      expect(await mailer.dispatchPending()).toBe(1);
+      expect(await pending()).toHaveLength(rows.length - 1);
+      expect(warn).toHaveBeenCalledWith({ released: rows.length - 1, reason: 'circuit-open' });
+      jest.restoreAllMocks();
+      expect(await mailer.dispatchPending()).toBe(rows.length - 1);
+      const pairs = mail.sent.map((s) => `${s.to}|${s.subject}`);
+      expect(pairs).toHaveLength(rows.length);
+      expect(new Set(pairs).size).toBe(rows.length);
+    });
+
+    it('a failed release is logged with IDs only and does not throw', async () => {
+      await giveAway([e1]);
+      const rows = await pending();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      // Fail the release, not the claim: the claim's update has already run when send is called.
+      jest.spyOn(mail, 'send').mockImplementation(() => {
+        jest
+          .spyOn(ctx.prisma, '$executeRaw')
+          .mockRejectedValueOnce(Object.assign(new Error('db down'), { code: 'P1001' }));
+        return Promise.resolve('refused');
+      });
+      expect(await mailer.dispatchPending()).toBe(0);
+      expect(warn).toHaveBeenCalledWith({
+        notReleased: expect.arrayContaining(rows.map((r) => r.id)),
+        reason: 'circuit-open',
+        error: 'P1001',
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('db down');
+    });
+  });
+
   it('rows written by expireDue are emailed', async () => {
     const { offerId } = await giveAway();
     await drain();
