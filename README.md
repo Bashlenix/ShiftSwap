@@ -80,6 +80,8 @@ npm run test:e2e -w @shiftswap/api
 
 With `DB_PORT=5433`, also set `DATABASE_URL=postgresql://shiftswap:shiftswap@localhost:5433/shiftswap` for the last command (it creates and uses a separate `shiftswap_test` database).
 
+The matching rules (eligibility, ranking, preferences, time helpers) also have property-based tests (`apps/api/src/matching/matching.properties.spec.ts`, using `fast-check`): each rule is checked against hundreds of generated shifts, timezones and limits (including weeks around DST switches), with the expected result worked out independently of the code under test. A failure prints the smallest input that breaks it and the seed to replay it. They run with `npm test`.
+
 `npm run test:coverage` runs all of the above with coverage, as CI does. Like `test:e2e`, it needs the database (and the same `DATABASE_URL` with `DB_PORT=5433`). Each workspace fails below 90% lines, statements and functions or 85% branches; the floors live in `apps/api/test/jest-coverage.config.cjs`, `apps/web/vite.config.ts` and `packages/shared/vitest.config.ts`. Reports land in `coverage/` of each workspace.
 
 ### Git hooks
