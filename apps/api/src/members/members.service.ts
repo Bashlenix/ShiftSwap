@@ -360,7 +360,9 @@ export class MembersService {
       timeZone: orgRow.timezone,
       membershipId,
     });
-    after(() => this.mail.send(message));
+    after(async () => {
+      await this.mail.send(message);
+    });
     return link;
   }
 }
