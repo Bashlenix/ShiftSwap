@@ -7,6 +7,7 @@ import { AUTH, type Auth } from './auth/auth';
 import { clientForwardedProto } from './auth/forwarded-proto';
 import { isTrustedOrigin } from './config/auth-config';
 import { ErrorFilter } from './common/error.filter';
+import { logSecurityEvent, logStatusSecurityEvents, requestFields } from './common/security-events';
 import { AppModule } from './app.module';
 import { IMPORTS_PATH, importBodyParser } from './imports/import-body';
 import type { PrismaClient } from './generated/prisma/client';
@@ -32,6 +33,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<INestAp
   // Better Auth reads the raw body itself, so it must come before the JSON parser.
   const expressApp = app.getHttpAdapter().getInstance() as Express;
   expressApp.set('trust proxy', 1);
+  expressApp.use(logStatusSecurityEvents);
   // Normalise proxy headers (see forwarded-proto.ts). Better Auth only checks Origin when
   // a cookie is present; also reject untrusted origins on cookie-less state-changing
   // requests (e.g. login CSRF).
@@ -46,6 +48,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<INestAp
     }
     const origin = req.headers.origin;
     if (req.method !== 'GET' && origin && !isTrustedOrigin(origin, env)) {
+      logSecurityEvent({ securityEvent: 'ORIGIN_BLOCKED', ...requestFields(req) });
       res.status(403).json({ message: 'Invalid origin' });
       return;
     }

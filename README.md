@@ -53,6 +53,8 @@ If no tab opened: Ports tab → ShiftSwap (port 5173) → globe icon.
 
 If something goes wrong in the Codespace, the terminal can show the server logs: `docker compose logs api` (or `web`, `db`). From your own machine: `gh codespace logs` or `gh codespace ssh`.
 
+Security events are logged at `warn` with a `securityEvent` field: failed sign-ins, rate-limit hits (HTTP 429), blocked origins, requests for an organisation you are not an active member of, and requests above your access level. They hold IDs, method and path only (no email, name, IP address or origin). Filter them with `docker compose logs api | grep securityEvent`.
+
 Restarting or resuming the Codespace resets the demo data and logs you out. That is on purpose: every start gives a clean demo.
 
 ## Run locally (developers)

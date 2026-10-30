@@ -23,6 +23,11 @@ describe('pathOnly', () => {
     expect(pathOnly('/API/V1/Invites/abc/')).toBe('/API/V1/Invites/:token/');
     expect(pathOnly('/api/v1/invites/abc/Accept/')).toBe('/api/v1/invites/:token/Accept/');
   });
+  it('redacts the password-reset token', () => {
+    expect(pathOnly('/api/auth/reset-password/tok123?callbackURL=x')).toBe(
+      '/api/auth/reset-password/:token',
+    );
+  });
   it('leaves other paths untouched', () => {
     expect(pathOnly('/api/v1/orgs/o1/members/m1/invite')).toBe('/api/v1/orgs/o1/members/m1/invite');
     expect(pathOnly('/api/v1/invites')).toBe('/api/v1/invites');
