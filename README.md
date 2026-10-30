@@ -69,6 +69,8 @@ If a local Postgres already uses port 5432, publish the database on another port
 DB_PORT=5433 docker compose up
 ```
 
+The API checks its environment variables at start-up (`apps/api/src/config/env.ts`). An invalid value (for example `SEED_ON_START=yes` or `PORT=abc`) stops the container before migrations (Compose keeps restarting it with the same error until fixed), and `docker compose logs api` names every bad variable and the rule it breaks (never the value).
+
 ### Run the tests
 
 ```bash

@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createAuth } from '../auth/auth';
+import { assertValidEnv } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { seedDemo } from '../seed/seed-demo';
 import { ensureAuthSecret } from './ensure-auth-secret';
@@ -17,6 +18,8 @@ async function start(): Promise<void> {
     process.env.AUTH_SECRET_FILE ?? '/data/auth-secret.env',
     process.env,
   );
+  // Before migrations, so a bad config stops the container without touching the database.
+  assertValidEnv(process.env);
 
   execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
     cwd: join(__dirname, '../..'),
