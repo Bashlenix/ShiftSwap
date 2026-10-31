@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MANAGER_ORG, renderWithOrg, TEST_ORG } from '../../test-utils';
@@ -118,6 +118,20 @@ describe('SchedulePage', () => {
     expect(await screen.findByText('Offered')).toBeVisible();
   });
 
+  it('does not let a shift with an open offer be dragged', async () => {
+    setup([
+      shift('s1', '2026-11-03T08:00:00Z', '2026-11-03T12:00:00Z', { openOfferId: 'o1' }),
+      shift('s2', '2026-11-04T08:00:00Z', '2026-11-04T12:00:00Z'),
+    ]);
+    renderWithOrg(<SchedulePage />, MANAGER_ORG, '/schedule?week=2026-W45');
+    const offered = (await screen.findByText('Offered')).closest('button')!;
+    expect(offered).toHaveAttribute('draggable', 'false');
+    const plain = screen
+      .getAllByRole('button', { name: /09:00–13:00/ })
+      .find((b) => b !== offered)!;
+    expect(plain).toHaveAttribute('draggable', 'true');
+  });
+
   it('has previous and next week links that update ?week=', async () => {
     setup([]);
     renderWithOrg(<SchedulePage />, MANAGER_ORG, '/schedule?week=2026-W45');
@@ -167,5 +181,75 @@ describe('SchedulePage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Save shift' }));
     expect(await screen.findByText('Shift saved.')).toBeVisible();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+  const cellsOf = async (name: string) => {
+    const table = await screen.findByRole('table');
+    const row = (await within(table).findByRole('rowheader', { name })).closest('tr')!;
+    return within(row).getAllByRole('cell');
+  };
+  const dataTransfer = () => ({ setData: vi.fn(), effectAllowed: '', dropEffect: '' });
+
+  it('double-clicking an empty spot opens New shift for that day and person', async () => {
+    setup([]);
+    renderWithOrg(<SchedulePage />, MANAGER_ORG, '/schedule?week=2026-W45');
+    const lukas = await cellsOf('Lukas Wolf');
+    await userEvent.dblClick(lukas[2]); // Wed 4 Nov
+    const dialog = await screen.findByRole('dialog', { name: 'New shift' });
+    expect(within(dialog).getByLabelText('Date')).toHaveValue('2026-11-04');
+    expect(within(dialog).getByLabelText('Assignee')).toHaveValue('m2');
+  });
+
+  it('double-clicking the Unassigned row leaves the assignee empty', async () => {
+    setup([]);
+    renderWithOrg(<SchedulePage />, MANAGER_ORG, '/schedule?week=2026-W45');
+    const un = await cellsOf('Unassigned');
+    await userEvent.dblClick(un[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'New shift' });
+    expect(within(dialog).getByLabelText('Date')).toHaveValue('2026-11-02');
+    expect(within(dialog).getByLabelText('Assignee')).toHaveValue('');
+  });
+
+  it('dragging a shift to another day and person patches only what changed', async () => {
+    setup([shift('s1', '2026-11-03T08:00:00Z', '2026-11-03T12:00:00Z')]);
+    apiSend.mockResolvedValue({ shift: {}, warnings: [] });
+    renderWithOrg(<SchedulePage />, MANAGER_ORG, '/schedule?week=2026-W45');
+    const button = await screen.findByRole('button', { name: /09:00–13:00/ });
+    const lukas = await cellsOf('Lukas Wolf');
+    const dt = dataTransfer();
+    fireEvent.dragStart(button, { dataTransfer: dt });
+    fireEvent.dragOver(lukas[3], { dataTransfer: dt });
+    fireEvent.drop(lukas[3], { dataTransfer: dt }); // Thu 5 Nov
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith('PATCH', '/api/v1/orgs/org-1/shifts/s1', {
+        startAt: '2026-11-05T08:00:00.000Z',
+        endAt: '2026-11-05T12:00:00.000Z',
+        assignedMembershipId: 'm2',
+        version: 1,
+      }),
+    );
+    expect(await screen.findByText('Shift moved.')).toBeVisible();
+  });
+
+  it('dropping a shift back on its own cell does nothing', async () => {
+    setup([shift('s1', '2026-11-03T08:00:00Z', '2026-11-03T12:00:00Z')]);
+    renderWithOrg(<SchedulePage />, MANAGER_ORG, '/schedule?week=2026-W45');
+    const button = await screen.findByRole('button', { name: /09:00–13:00/ });
+    const anna = await cellsOf('Anna Beck');
+    const dt = dataTransfer();
+    fireEvent.dragStart(button, { dataTransfer: dt });
+    fireEvent.drop(anna[1], { dataTransfer: dt });
+    expect(apiSend).not.toHaveBeenCalled();
+  });
+
+  it('shows the API error when a move is refused', async () => {
+    setup([shift('s1', '2026-11-03T08:00:00Z', '2026-11-03T12:00:00Z')]);
+    apiSend.mockRejectedValue(new Error('boom'));
+    renderWithOrg(<SchedulePage />, MANAGER_ORG, '/schedule?week=2026-W45');
+    const button = await screen.findByRole('button', { name: /09:00–13:00/ });
+    const un = await cellsOf('Unassigned');
+    const dt = dataTransfer();
+    fireEvent.dragStart(button, { dataTransfer: dt });
+    fireEvent.drop(un[1], { dataTransfer: dt });
+    expect(await screen.findByRole('alert')).toBeVisible();
   });
 });

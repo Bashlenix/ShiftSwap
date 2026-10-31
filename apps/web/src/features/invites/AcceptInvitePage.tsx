@@ -70,6 +70,11 @@ function ValidInvite({ invite, token }: { invite: InvitePreviewDto; token: strin
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: session, isPending: sessionPending } = authClient.useSession();
+  // Better Auth flips isPending back to true on every refetch while signed out (it refetches when
+  // the tab regains focus). Only the first load may show "Loading…"; later ones must keep the
+  // form mounted, or switching tabs wipes what the person typed.
+  const [sessionSettled, setSessionSettled] = useState(false);
+  if (!sessionPending && !sessionSettled) setSessionSettled(true);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [showForm, setShowForm] = useState(false);
@@ -187,7 +192,7 @@ function ValidInvite({ invite, token }: { invite: InvitePreviewDto; token: strin
   }
 
   const title = `Join ${invite.organizationName}`;
-  if (sessionPending) return <Shell title={title}>Loading…</Shell>;
+  if (sessionPending && !sessionSettled) return <Shell title={title}>Loading…</Shell>;
 
   if (session && mismatch) {
     return (

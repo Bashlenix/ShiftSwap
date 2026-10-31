@@ -101,6 +101,7 @@ describe('offers API', () => {
         status: 'OPEN',
         version: 1,
         originalOwnerMembershipId: anna.membershipId,
+        originalOwnerName: 'Anna',
         myAcceptanceStatus: null,
         pendingCount: 0,
       });
@@ -144,6 +145,9 @@ describe('offers API', () => {
       const lukasList = await api(app, lukas.cookie).get(url('?scope=eligible'));
       expect(lukasList.status).toBe(200);
       expect(lukasList.body.map((o: { id: string }) => o.id)).toContain(offerId);
+      expect(lukasList.body.find((o: { id: string }) => o.id === offerId).originalOwnerName).toBe(
+        'Anna',
+      );
       const annaList = await api(app, anna.cookie).get(url('?scope=eligible'));
       expect(annaList.status).toBe(200);
       expect(annaList.body.map((o: { id: string }) => o.id)).not.toContain(offerId);
@@ -414,6 +418,7 @@ describe('offers API', () => {
         .send({ shiftId: openShiftId, kind: 'OPEN_SHIFT' });
       expect(res.status).toBe(201);
       expect(res.body.originalOwnerMembershipId).toBeNull();
+      expect(res.body.originalOwnerName).toBeNull();
       openOfferId = res.body.id;
       const acc = await api(app, lukas.cookie).post(url(`/${openOfferId}/acceptances`));
       expect(acc.status).toBe(409);

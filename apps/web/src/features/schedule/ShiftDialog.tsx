@@ -32,6 +32,8 @@ interface Props {
   shift: ShiftDto | null;
   /** `YYYY-MM-DD` pre-filled for a new shift. */
   defaultDate: string;
+  /** Membership id pre-selected for a new shift (e.g. the row double-clicked); null = unassigned. */
+  defaultAssignee?: string | null;
   members: MemberDto[];
   skills: SkillDto[];
   /** Called when the dialog closes; `result` is what the page should announce. */
@@ -46,6 +48,7 @@ export function ShiftDialog({
   open,
   shift,
   defaultDate,
+  defaultAssignee,
   members,
   skills,
   onClose,
@@ -59,6 +62,7 @@ export function ShiftDialog({
           key={shift?.id ?? 'new'}
           shift={shift}
           defaultDate={defaultDate}
+          defaultAssignee={defaultAssignee}
           members={members}
           skills={skills}
           onClose={onClose}
@@ -72,6 +76,7 @@ export function ShiftDialog({
 function ShiftForm({
   shift,
   defaultDate,
+  defaultAssignee,
   members,
   skills,
   onClose,
@@ -86,7 +91,9 @@ function ShiftForm({
   const [start, setStart] = useState(initial?.start.time ?? '09:00');
   const [end, setEnd] = useState(initial?.end.time ?? '17:00');
   const [skillIds, setSkillIds] = useState<string[]>(shift?.requiredSkillIds ?? []);
-  const [assignee, setAssignee] = useState(shift?.assignedMembershipId ?? '');
+  const [assignee, setAssignee] = useState(
+    (shift ? shift.assignedMembershipId : defaultAssignee) ?? '',
+  );
   const [location, setLocation] = useState(shift?.location ?? '');
   const [notes, setNotes] = useState(shift?.notes ?? '');
   const [postOpen, setPostOpen] = useState(false);

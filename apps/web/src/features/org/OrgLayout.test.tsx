@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrgLayout } from './OrgLayout';
@@ -87,6 +87,14 @@ describe('OrgLayout', () => {
       '/orgs',
     );
     expect(screen.getByRole('button', { name: 'Log out' })).toBeVisible();
+  });
+
+  it("shows the signed-in person's name in the header, linking to the account page", async () => {
+    apiFetch.mockResolvedValue(me);
+    renderAt('/orgs/o1/me/shifts');
+    const link = await screen.findByRole('link', { name: 'Anna, account' });
+    expect(link).toHaveAttribute('href', '/account');
+    expect(within(link).getByText('Anna')).toBeVisible();
   });
 
   it('shows the unread count in the Notifications link', async () => {

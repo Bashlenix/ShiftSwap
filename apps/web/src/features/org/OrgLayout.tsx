@@ -195,9 +195,10 @@ export function OrgLayout() {
               </Link>
             </div>
             <div className="ml-auto flex items-center gap-1">
-              <Link to="/account" className={headerLink}>
-                <UserRound aria-hidden="true" className="size-4" />
-                Account
+              <Link to="/account" className={headerLink} title="Account">
+                <UserRound aria-hidden="true" className="size-4 shrink-0" />
+                <span className="max-w-40 truncate">{data.user.name}</span>
+                <span className="sr-only">, account</span>
               </Link>
               <Button variant="ghost" className="px-2" onClick={() => void logOut()}>
                 <LogOut aria-hidden="true" />

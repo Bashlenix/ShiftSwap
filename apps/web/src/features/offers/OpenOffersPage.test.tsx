@@ -1,5 +1,6 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
 import { renderWithOrg } from '../../test-utils';
@@ -33,6 +34,7 @@ const offer = (id: string, extra: object = {}) => ({
     openOfferId: id,
   },
   originalOwnerMembershipId: 'other',
+  originalOwnerName: 'Anna Schmidt',
   myAcceptanceStatus: null,
   pendingCount: 0,
   ...extra,
@@ -51,6 +53,46 @@ describe('OpenOffersPage', () => {
   beforeEach(() => {
     apiFetch.mockReset();
     apiSend.mockReset();
+  });
+
+  const renderAt = (route: string) =>
+    renderWithOrg(
+      <Routes>
+        <Route path="/orgs/:orgId/offers" element={<OpenOffersPage />} />
+        <Route path="/orgs/:orgId/offers/:offerId" element={<OpenOffersPage />} />
+      </Routes>,
+      undefined,
+      route,
+    );
+
+  it('shows who offered a give-away, and a dash for open shifts', async () => {
+    setup([offer('o1'), offer('o2', { kind: 'OPEN_SHIFT', originalOwnerName: null })]);
+    renderWithOrg(<OpenOffersPage />);
+    expect(await screen.findByRole('columnheader', { name: 'Offered by' })).toBeVisible();
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByText('Anna Schmidt')).toBeVisible();
+    expect(within(rows[1]).queryByText('Anna Schmidt')).toBeNull();
+  });
+
+  it('a link to one offer shows only that offer, with a way back to all', async () => {
+    setup([offer('o1'), offer('o2', { originalOwnerName: 'Ben' })]);
+    renderAt('/orgs/org-1/offers/o2');
+    expect(await screen.findByText('Ben')).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(2);
+    await userEvent.click(screen.getByRole('link', { name: 'Show all open offers' }));
+    expect(await screen.findByText('Anna Schmidt')).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+  });
+
+  it('a link to an offer that is gone says so', async () => {
+    setup([offer('o1')]);
+    renderAt('/orgs/org-1/offers/gone');
+    expect(await screen.findByText('This offer is no longer available to you.')).toBeVisible();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Show all open offers' })).toHaveAttribute(
+      'href',
+      '/orgs/org-1/offers',
+    );
   });
 
   it('loads scope=eligible, shows skills and the policy note, and has no detail links', async () => {

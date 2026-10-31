@@ -8,10 +8,14 @@ import type {
 import type { Offer, Prisma } from '../generated/prisma/client';
 import { SHIFT_INCLUDE, toShiftDto, type ShiftRow } from '../shifts/shift-mapper';
 
-/** Include for summaries: shift (+ open offer id), the caller's own acceptance, pending count. */
+/**
+ * Include for summaries: shift (+ open offer id), the owner's name, the caller's own acceptance,
+ * pending count.
+ */
 export const offerInclude = (callerMembershipId: string) =>
   ({
     shift: { include: SHIFT_INCLUDE },
+    originalOwner: { select: { displayName: true } },
     acceptances: {
       where: { membershipId: callerMembershipId },
       select: { id: true, membershipId: true, status: true, createdAt: true },
@@ -21,6 +25,7 @@ export const offerInclude = (callerMembershipId: string) =>
 
 export type OfferRow = Offer & {
   shift: ShiftRow;
+  originalOwner: { displayName: string } | null;
   acceptances: { id: string; membershipId: string; status: AcceptanceStatus; createdAt: Date }[];
   _count: { acceptances: number };
 };
@@ -34,6 +39,7 @@ export function toOfferSummary(row: OfferRow): OfferSummaryDto {
     version: row.version,
     shift: toShiftDto(row.shift),
     originalOwnerMembershipId: row.originalOwnerMembershipId,
+    originalOwnerName: row.originalOwner?.displayName ?? null,
     myAcceptanceStatus: row.acceptances[0]?.status ?? null,
     pendingCount: row._count.acceptances,
   };

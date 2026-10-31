@@ -35,6 +35,7 @@ export const router = createBrowserRouter([
           { index: true, element: <Navigate to="me/shifts" replace /> },
           { path: 'me/shifts', element: <MyShiftsPage /> },
           { path: 'offers', element: <OpenOffersPage /> },
+          { path: 'offers/:offerId', element: <OpenOffersPage /> },
           { path: 'me/availability', element: <AvailabilityPage /> },
           { path: 'schedule', element: <SchedulePage /> },
           { path: 'members', element: <MembersPage /> },

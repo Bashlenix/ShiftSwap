@@ -32,6 +32,8 @@ export interface OfferSummaryDto {
   version: number;
   shift: ShiftDto;
   originalOwnerMembershipId: string | null;
+  /** Current display name of the give-away's owner; null for open shifts. */
+  originalOwnerName: string | null;
   myAcceptanceStatus: AcceptanceStatus | null;
   pendingCount: number;
 }
