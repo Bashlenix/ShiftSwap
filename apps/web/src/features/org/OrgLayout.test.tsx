@@ -89,12 +89,16 @@ describe('OrgLayout', () => {
     expect(screen.getByRole('button', { name: 'Log out' })).toBeVisible();
   });
 
-  it("shows the signed-in person's name in the header, linking to the account page", async () => {
+  it("shows the signed-in person's name in the header next to the Account link", async () => {
     apiFetch.mockResolvedValue(me);
     renderAt('/orgs/o1/me/shifts');
-    const link = await screen.findByRole('link', { name: 'Anna, account' });
-    expect(link).toHaveAttribute('href', '/account');
-    expect(within(link).getByText('Anna')).toBeVisible();
+    const header = await screen.findByRole('banner');
+    expect(within(header).getByText('Anna')).toBeVisible();
+    expect(within(header).getByText(/Signed in as/)).toBeVisible();
+    expect(within(header).getByRole('link', { name: 'Account' })).toHaveAttribute(
+      'href',
+      '/account',
+    );
   });
 
   it('shows the unread count in the Notifications link', async () => {
