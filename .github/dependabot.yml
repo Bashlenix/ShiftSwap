@@ -4,9 +4,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # NestJS packages must share a version; separate PRs mix majors and can never pass CI.
+      nestjs:
+        patterns: ['@nestjs/*']
     ignore:
       # Types must match the Node 22 runtime (.nvmrc).
       - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # NestJS 12 needs a planned migration (ESM-only build, Jest setup, schedule internals).
+      - dependency-name: '@nestjs/*'
         update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
