@@ -35,6 +35,7 @@ const offerFor = (s: ReturnType<typeof shift>, extra: object = {}) => ({
   version: 3,
   shift: s,
   originalOwnerMembershipId: 'mem-1',
+  originalOwnerName: 'Me',
   myAcceptanceStatus: null,
   pendingCount: 0,
   ...extra,
@@ -148,6 +149,21 @@ describe('MyShiftsPage', () => {
     renderWithOrg(<MyShiftsPage />);
     const section = await screen.findByRole('region', { name: 'My offers' });
     expect(await within(section).findByText('Filled')).toBeVisible();
+  });
+
+  it('shows the interested count only while the offer is open', async () => {
+    const a = shift('s1', 48);
+    const b = shift('s2', 72);
+    setup(
+      [a, b],
+      [offerFor(a, { pendingCount: 2 }), offerFor(b, { status: 'APPROVED', pendingCount: 0 })],
+    );
+    renderWithOrg(<MyShiftsPage />);
+    const section = await screen.findByRole('region', { name: 'My offers' });
+    await within(section).findByText('Approved');
+    const [, open, approved] = within(section).getAllByRole('row');
+    expect(within(open).getAllByRole('cell').at(-1)).toHaveTextContent('2');
+    expect(within(approved).getAllByRole('cell').at(-1)).toHaveTextContent('—');
   });
 
   it('lists accepted-only offers under My acceptances, not My offers', async () => {

@@ -56,9 +56,9 @@ describe('NotificationsPage', () => {
       await screen.findByText('New shift available: Sat 24 Oct, 10:00–18:00.')
     ).closest('li')!;
     expect(within(first).getByText('New')).toBeVisible();
-    expect(within(first).getByRole('link', { name: 'Open offers' })).toHaveAttribute(
+    expect(within(first).getByRole('link', { name: 'View offer' })).toHaveAttribute(
       'href',
-      '/orgs/org-1/offers',
+      '/orgs/org-1/offers/of1',
     );
     const second = screen.getByText('You got the shift Sat 24 Oct, 10:00–18:00.').closest('li')!;
     expect(within(second).queryByText('New')).toBeNull();
@@ -87,7 +87,7 @@ describe('NotificationsPage', () => {
     });
     expect(within(lis[0]).getByRole('link')).toHaveAccessibleName('Offer review');
     expect(within(lis[1]).getByRole('link')).toHaveAccessibleName('My shifts');
-    expect(within(lis[3]).getByRole('link')).toHaveAccessibleName('Open offers');
+    expect(within(lis[3]).getByRole('link')).toHaveAccessibleName('View offer');
   });
 
   it('shows no link when the target is the notifications page itself', async () => {

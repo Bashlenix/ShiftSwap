@@ -45,6 +45,9 @@ describe('notificationPath', () => {
   });
   it.each(['OFFER_CREATED', 'ACCEPTANCE_INVALIDATED'] as const)('%s goes to offers', (type) => {
     expect(notificationPath('o1', { type, payload: { role: 'eligible' } })).toBe('/orgs/o1/offers');
+    expect(notificationPath('o1', { type, payload: { role: 'eligible', offerId: 'f1' } })).toBe(
+      '/orgs/o1/offers/f1',
+    );
   });
   it.each([
     'OFFER_APPROVED',

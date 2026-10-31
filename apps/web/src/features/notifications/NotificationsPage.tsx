@@ -29,6 +29,8 @@ const LABELS: [suffix: string, label: string][] = [
 function linkFor(n: NotificationDto, orgId: string): { to: string; label: string } | null {
   const to = notificationPath(orgId, n);
   const rest = to.slice(`/orgs/${orgId}`.length);
+  // A link to one open offer opens just that offer.
+  if (rest.startsWith('/offers/')) return { to, label: 'View offer' };
   const hit = LABELS.find(([p]) => rest === p || rest.startsWith(`${p}/`));
   return hit ? { to, label: hit[1] } : null;
 }

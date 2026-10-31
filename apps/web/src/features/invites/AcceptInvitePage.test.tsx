@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,6 +105,35 @@ describe('AcceptInvitePage', () => {
   async function openForm() {
     await userEvent.click(await screen.findByRole('button', { name: 'Create account' }));
   }
+
+  it('signed out: keeps the typed name when the session refetches (tab regains focus)', async () => {
+    // A tiny store so a session change re-renders the page, like the real hook does.
+    let state: { data: null; isPending: boolean } = signedOut;
+    const listeners = new Set<() => void>();
+    useSession.mockImplementation(() =>
+      useSyncExternalStore(
+        (cb) => {
+          listeners.add(cb);
+          return () => listeners.delete(cb);
+        },
+        () => state,
+      ),
+    );
+    const setSession = (next: typeof state) =>
+      act(() => {
+        state = next;
+        listeners.forEach((cb) => cb());
+      });
+    apiFetch.mockResolvedValue(preview());
+    renderPage();
+    await openForm();
+    await userEvent.type(screen.getByLabelText('Name'), 'Lukas Weber');
+    // Better Auth reports isPending again while a signed-out refetch runs.
+    setSession({ data: null, isPending: true });
+    expect(screen.queryByText('Loading…')).toBeNull();
+    setSession(signedOut);
+    expect(screen.getByLabelText('Name')).toHaveValue('Lukas Weber');
+  });
 
   it('signed out: signs up with the invite email, accepts, navigates and invalidates /me', async () => {
     apiFetch.mockResolvedValue(preview());

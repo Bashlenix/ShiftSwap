@@ -306,7 +306,7 @@ Ten screens, mobile-first for employees, desktop-first for managers. Server data
 - Mutations send `version`; a `409 VERSION_CONFLICT` shows "Changed by someone else — reload" and refetches.
 - No optimistic UI for accept/claim/approve: the button shows a pending state until the server answers.
 
-**Schedule grid:** members × days table, click a cell or shift to open an edit dialog. No drag-and-drop.
+**Schedule grid:** members × days table. Click a shift to open its edit dialog; double-click an empty cell to create a shift prefilled with that day and person. Drag a shift to another day or person to move it (keeps local start time and length); shifts with an open offer are not draggable. The dialog stays the keyboard and touch alternative to dragging (WCAG 2.5.7).
 
 ## 13. Backend Architecture
 
@@ -1148,7 +1148,6 @@ Candidates after the semester, each enabled by a decision already in this design
 
 - Shift trades
 - Recurring shifts, auto-scheduling, schedule optimisation
-- Drag-and-drop schedule editing
 - Recurring hard unavailability
 - Push, SMS, WhatsApp notifications
 - Payroll, time tracking, leave / vacation, absence reasons

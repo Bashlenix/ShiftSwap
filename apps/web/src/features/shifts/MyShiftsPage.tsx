@@ -171,7 +171,8 @@ export function MyShiftsPage() {
                   <TD>
                     <StatusBadge status={o.status} />
                   </TD>
-                  <TD>{o.pendingCount}</TD>
+                  {/* The count only means something while colleagues can still ask. */}
+                  <TD>{o.status === 'OPEN' ? o.pendingCount : '—'}</TD>
                 </TR>
               ))}
             </tbody>

@@ -66,7 +66,8 @@ export function notificationPath(
   switch (n.type) {
     case 'OFFER_CREATED':
     case 'ACCEPTANCE_INVALIDATED':
-      return `${base}/offers`;
+      // Open that one offer; it may be gone (taken, expired), the page says so then.
+      return n.payload?.offerId ? `${base}/offers/${n.payload.offerId}` : `${base}/offers`;
     case 'OFFER_APPROVED':
     case 'OFFER_REJECTED':
     case 'OFFER_EXPIRED':
