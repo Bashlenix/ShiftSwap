@@ -10,6 +10,7 @@ export const AUDIT_ENTITY_TYPES = [
   'offer',
   'acceptance',
   'unavailability',
+  'trade',
 ] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];
 

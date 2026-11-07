@@ -9,6 +9,8 @@ const FIELDS = [
   ['owner', 'ownerMembershipId'],
   ['selected', 'selectedMembershipId'],
   ['subject', 'subjectMembershipId'],
+  ['initiator', 'initiatorMembershipId'],
+  ['counterparty', 'counterpartyMembershipId'],
 ] as const;
 
 /**

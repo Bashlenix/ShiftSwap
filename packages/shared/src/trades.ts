@@ -23,15 +23,17 @@ export type TradeStatus = (typeof TRADE_STATUSES)[number];
 export const ACTIVE_TRADE_STATUSES = ['PROPOSED', 'PENDING_MANAGER_APPROVAL'] as const;
 
 /** Why a trade ended without a swap; a code, never free text. */
-export type TradeResolutionReason =
-  | 'DECLINED'
-  | 'WITHDRAWN'
-  | 'REJECTED'
-  | 'EXPIRED'
-  | 'SHIFT_CHANGED'
-  | 'SHIFT_DELETED'
-  | 'MEMBER_DEACTIVATED'
-  | 'RECHECK_FAILED';
+export const TRADE_RESOLUTION_REASONS = [
+  'DECLINED',
+  'WITHDRAWN',
+  'REJECTED',
+  'EXPIRED',
+  'SHIFT_CHANGED',
+  'SHIFT_DELETED',
+  'MEMBER_DEACTIVATED',
+  'RECHECK_FAILED',
+] as const;
+export type TradeResolutionReason = (typeof TRADE_RESOLUTION_REASONS)[number];
 
 export const proposeTradeSchema = z.object({
   /** The caller's own shift, which they give away. */

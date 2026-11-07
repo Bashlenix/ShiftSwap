@@ -73,6 +73,7 @@ describe('AuditPage', () => {
       'organization',
       'shift',
       'skill',
+      'trade',
       'unavailability',
     ]);
     await userEvent.selectOptions(select, 'skill');

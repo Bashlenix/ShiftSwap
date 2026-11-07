@@ -20,6 +20,7 @@ const ENTITY_TYPES = [
   'organization',
   'shift',
   'skill',
+  'trade',
   'unavailability',
 ];
 
