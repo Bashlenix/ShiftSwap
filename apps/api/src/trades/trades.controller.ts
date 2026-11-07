@@ -21,7 +21,9 @@ import { SessionGuard } from '../auth/session.guard';
 import { DomainError } from '../common/domain-error';
 import { ZodBody } from '../common/zod-body.pipe';
 import { Org, type OrgContext } from '../tenancy/org-context.decorator';
+import { MinAccess } from '../tenancy/min-access.decorator';
 import { OrgGuard } from '../tenancy/org.guard';
+import { TradeApprovalService } from './trade-approval.service';
 import { TradesService, type TradeScope } from './trades.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,7 +38,10 @@ function tradeId(id: string): string {
 @Controller('orgs/:orgId/trades')
 @UseGuards(SessionGuard, OrgGuard)
 export class TradesController {
-  constructor(private readonly trades: TradesService) {}
+  constructor(
+    private readonly trades: TradesService,
+    private readonly approval: TradeApprovalService,
+  ) {}
 
   /** `review` is MANAGER-only; the service answers 403 so the route stays open to `mine`. */
   @Get()
@@ -94,5 +99,27 @@ export class TradesController {
     @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
   ): Promise<TradeDto> {
     return this.trades.cancel(org, tradeId(id), body.version);
+  }
+
+  @Post(':tradeId/approve')
+  @MinAccess('MANAGER')
+  @HttpCode(200)
+  approve(
+    @Org() org: OrgContext,
+    @Param('tradeId') id: string,
+    @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
+  ): Promise<TradeDto> {
+    return this.approval.approve(org, tradeId(id), body.version);
+  }
+
+  @Post(':tradeId/reject')
+  @MinAccess('MANAGER')
+  @HttpCode(200)
+  reject(
+    @Org() org: OrgContext,
+    @Param('tradeId') id: string,
+    @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
+  ): Promise<TradeDto> {
+    return this.approval.reject(org, tradeId(id), body.version);
   }
 }

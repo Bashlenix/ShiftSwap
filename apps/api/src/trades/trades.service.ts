@@ -1,27 +1,41 @@
 import { Injectable } from '@nestjs/common';
 import {
   ACTIVE_TRADE_STATUSES,
-  type NotificationType,
   type ProposeTradeInput,
-  type TradeCheck,
   type TradeDto,
-  type TradeSideCheck,
   type TradeStatus,
 } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/domain-error';
 import type { Prisma, TradeRequest } from '../generated/prisma/client';
-import { EligibilityLoader, type LoadedCandidate } from '../matching/eligibility-loader';
-import { checkTradeSide } from '../matching/trade';
-import type { TargetShift } from '../matching/types';
+import { EligibilityLoader } from '../matching/eligibility-loader';
 import { NotificationsService } from '../notifications/notifications.service';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OrgContext } from '../tenancy/org-context.decorator';
 import { lockActiveTradesOf, lockMemberships, lockTrade } from './trade-locks';
-import { notifyTrade, type TradeForNotice } from './trade-notifications';
+import {
+  assertParty,
+  assertVersion,
+  conflict,
+  expired,
+  forbidden,
+  ineligible,
+  isManager,
+  notFound,
+  type TradeParties,
+} from './trade-rules';
 import { TRADE_INITIAL_STATUS, assertTradeTransition } from './trade-state';
-import { toTradeDto, tradeInclude, tradeSnapshot } from './trade-views';
+import {
+  findTrade,
+  findTradeDto,
+  lockTradeParties,
+  notifyTradeAs,
+  recheckTrade,
+  resolveTrade,
+  type TradeResolution,
+} from './trade-steps';
+import { shiftWithSkills, toDto, tradeSnapshot, withNames } from './trade-views';
 
 type Tx = Prisma.TransactionClient;
 export type TradeScope = 'mine' | 'review';
@@ -29,102 +43,16 @@ export type TradeScope = 'mine' | 'review';
 const MINE_LIMIT = 50;
 const ACTIVE = [...ACTIVE_TRADE_STATUSES] as TradeStatus[];
 
-const withNames = {
-  ...tradeInclude,
-  initiator: { select: { displayName: true } },
-  counterparty: { select: { displayName: true } },
-} satisfies Prisma.TradeRequestInclude;
-type TradeWithNames = Prisma.TradeRequestGetPayload<{ include: typeof withNames }>;
-
-const shiftWithSkills = { skills: { select: { skillId: true } } } satisfies Prisma.ShiftInclude;
-type ShiftWithSkills = Prisma.ShiftGetPayload<{ include: typeof shiftWithSkills }>;
-
-const notFound = () => new DomainError('NOT_FOUND', 'Not found');
-const forbidden = (message: string) => new DomainError('FORBIDDEN', message);
-const expired = () => new DomainError('TRADE_EXPIRED', 'This exchange has expired');
-const conflict = (message: string) => new DomainError('TRADE_CONFLICT', message);
 const notColleagueShift = () =>
   new DomainError('VALIDATION_FAILED', 'Request validation failed', {
     issues: [{ path: 'theirShiftId', message: 'Must be a colleague’s shift' }],
   });
-const ineligible = (check: TradeCheck) =>
-  new DomainError('TRADE_INELIGIBLE', 'This exchange breaks a scheduling rule', {
-    initiator: check.initiator.failedRules,
-    counterparty: check.counterparty.failedRules,
-  });
-const isManager = (org: OrgContext) => org.accessLevel !== 'EMPLOYEE';
-const toDto = (row: TradeWithNames): TradeDto =>
-  toTradeDto(row, {
-    initiator: row.initiator.displayName,
-    counterparty: row.counterparty.displayName,
-  });
-
-function assertVersion(current: number, expected: number): void {
-  if (current !== expected) {
-    throw new DomainError('VERSION_CONFLICT', 'The exchange was changed by someone else', {
-      currentVersion: current,
-    });
-  }
-}
-
-/** The person each party action belongs to. */
-type Party = 'initiator' | 'counterparty';
-
-/**
- * Who may act: an uninvolved employee cannot see the trade at all (404, like GET /:id); a
- * manager or the other party can see it but may not take this party's action (403).
- */
-function assertParty(org: OrgContext, trade: TradeRequest, party: Party): void {
-  const me = org.membershipId;
-  const involved = me === trade.initiatorMembershipId || me === trade.counterpartyMembershipId;
-  if (!involved && !isManager(org)) throw notFound();
-  const owner =
-    party === 'initiator' ? trade.initiatorMembershipId : trade.counterpartyMembershipId;
-  if (me !== owner) {
-    throw forbidden(
-      party === 'initiator'
-        ? 'Only the person who proposed the exchange can do this'
-        : 'Only the person asked can answer this exchange',
-    );
-  }
-}
-
-interface TradeParties {
-  initiatorMembershipId: string;
-  counterpartyMembershipId: string;
-  initiatorShift: ShiftWithSkills;
-  counterpartyShift: ShiftWithSkills;
-}
-
-/**
- * The trade's parties when both shifts are still the ones both people agreed to (same version,
- * same owner, not deleted); null when either changed.
- */
-function partiesIfUnchanged(trade: TradeRequest, shifts: ShiftWithSkills[]): TradeParties | null {
-  const x = shifts.find((s) => s.id === trade.initiatorShiftId);
-  const y = shifts.find((s) => s.id === trade.counterpartyShiftId);
-  if (!x || !y) return null;
-  const unchanged =
-    x.deletedAt === null &&
-    y.deletedAt === null &&
-    x.version === trade.initiatorShiftVersion &&
-    y.version === trade.counterpartyShiftVersion &&
-    x.assignedMembershipId === trade.initiatorMembershipId &&
-    y.assignedMembershipId === trade.counterpartyMembershipId;
-  if (!unchanged) return null;
-  return {
-    initiatorMembershipId: trade.initiatorMembershipId,
-    counterpartyMembershipId: trade.counterpartyMembershipId,
-    initiatorShift: x,
-    counterpartyShift: y,
-  };
-}
 
 /** A party's terminal action and what it stores. */
 const PARTY_RESOLUTIONS = {
   DECLINE: { status: 'DECLINED', reason: 'DECLINED', audit: 'trade.declined' },
   CANCEL: { status: 'CANCELLED', reason: 'WITHDRAWN', audit: 'trade.cancelled' },
-} as const;
+} as const satisfies Record<string, TradeResolution>;
 type PartyResolution = keyof typeof PARTY_RESOLUTIONS;
 
 @Injectable()
@@ -165,7 +93,7 @@ export class TradesService {
 
   /** The two parties and managers see a trade; anyone else gets 404. */
   async get(org: OrgContext, tradeId: string): Promise<TradeDto> {
-    const row = await this.findTrade(org, tradeId);
+    const row = await findTrade(this.prisma, org, tradeId);
     const involved =
       row.initiatorMembershipId === org.membershipId ||
       row.counterpartyMembershipId === org.membershipId;
@@ -249,7 +177,7 @@ export class TradesService {
         initiatorShift: mine,
         counterpartyShift: theirs,
       };
-      const check = await this.recheck(tx, org, parties);
+      const check = await recheckTrade(this.loader, tx, org, parties);
       if (!check.ready) throw ineligible(check);
 
       const trade = await tx.tradeRequest.create({
@@ -274,7 +202,8 @@ export class TradesService {
         entityId: trade.id,
         after: tradeSnapshot(trade),
       });
-      await this.notify(
+      await notifyTradeAs(
+        this.notifications,
         tx,
         org,
         'TRADE_PROPOSED',
@@ -283,7 +212,7 @@ export class TradesService {
       );
       return { id: trade.id, created: true };
     });
-    return { trade: toDto(await this.findTrade(org, id)), created };
+    return { trade: await findTradeDto(this.prisma, org, id), created };
   }
 
   /**
@@ -302,24 +231,11 @@ export class TradesService {
       assertTradeTransition(trade.status, 'PENDING_MANAGER_APPROVAL');
       if (now >= trade.expiresAt) throw expired();
 
-      const shiftIds = [trade.initiatorShiftId, trade.counterpartyShiftId];
-      await lockOpenOffersOf(tx, org.orgId, shiftIds);
-      await lockShifts(tx, org.orgId, shiftIds);
-      const shifts = await tx.shift.findMany({
-        where: { id: { in: shiftIds }, organizationId: org.orgId },
-        include: shiftWithSkills,
-      });
-      const parties = partiesIfUnchanged(trade, shifts);
-      if (!parties) throw conflict('A shift in this exchange has changed since it was proposed');
-      const openOffers = await tx.offer.count({
-        where: { organizationId: org.orgId, shiftId: { in: shiftIds }, status: 'OPEN' },
-      });
+      const { match, openOffers } = await lockTradeParties(tx, org, trade);
+      if (!match.ok) throw conflict('A shift in this exchange has changed since it was proposed');
+      const parties = match.parties;
       if (openOffers > 0) throw conflict('One of these shifts is now offered');
-      await lockMemberships(tx, org.orgId, [
-        trade.initiatorMembershipId,
-        trade.counterpartyMembershipId,
-      ]);
-      const check = await this.recheck(tx, org, parties);
+      const check = await recheckTrade(this.loader, tx, org, parties);
       if (!check.ready) throw ineligible(check);
 
       const after = await tx.tradeRequest.update({
@@ -339,7 +255,8 @@ export class TradesService {
         before: tradeSnapshot(trade),
         after: tradeSnapshot(after),
       });
-      await this.notify(
+      await notifyTradeAs(
+        this.notifications,
         tx,
         org,
         'TRADE_ACCEPTED',
@@ -347,7 +264,7 @@ export class TradesService {
         { initiator: true, managers: await this.notifications.managerIds(tx, org.orgId) },
       );
     });
-    return toDto(await this.findTrade(org, tradeId));
+    return findTradeDto(this.prisma, org, tradeId);
   }
 
   /** Counterparty says no: PROPOSED -> DECLINED; the initiator is told. */
@@ -361,9 +278,11 @@ export class TradesService {
       assertTradeTransition(trade.status, 'DECLINED');
       if (now >= trade.expiresAt) throw expired();
       const after = await this.resolveByParty(tx, org, trade, 'DECLINE', now);
-      await this.notify(tx, org, 'TRADE_DECLINED', after, { initiator: true });
+      await notifyTradeAs(this.notifications, tx, org, 'TRADE_DECLINED', after, {
+        initiator: true,
+      });
     });
-    return toDto(await this.findTrade(org, tradeId));
+    return findTradeDto(this.prisma, org, tradeId);
   }
 
   /** Initiator withdraws (PROPOSED or PENDING): counterparty told, managers only if PENDING. */
@@ -378,94 +297,24 @@ export class TradesService {
       if (now >= trade.expiresAt) throw expired();
       const after = await this.resolveByParty(tx, org, trade, 'CANCEL', now);
       const wasPending = trade.status === 'PENDING_MANAGER_APPROVAL';
-      await this.notify(tx, org, 'TRADE_CANCELLED', after, {
+      await notifyTradeAs(this.notifications, tx, org, 'TRADE_CANCELLED', after, {
         counterparty: true,
         managers: wasPending ? await this.notifications.managerIds(tx, org.orgId) : [],
       });
     });
-    return toDto(await this.findTrade(org, tradeId));
+    return findTradeDto(this.prisma, org, tradeId);
   }
 
   /* ------------------------------------------------------------------ helpers */
 
   /** Terminal transition by a party (decline or cancel), audited as `trade.<declined|cancelled>`. */
-  private async resolveByParty(
+  private resolveByParty(
     tx: Tx,
     org: OrgContext,
     trade: TradeRequest,
     action: PartyResolution,
     now: Date,
   ) {
-    const { status, reason, audit } = PARTY_RESOLUTIONS[action];
-    const after = await tx.tradeRequest.update({
-      where: { id: trade.id },
-      data: {
-        status,
-        resolutionReason: reason,
-        resolvedByMembershipId: org.membershipId,
-        resolvedAt: now,
-        version: { increment: 1 },
-      },
-      include: tradeInclude,
-    });
-    await this.audit.record(tx, {
-      orgId: org.orgId,
-      actorMembershipId: org.membershipId,
-      action: audit,
-      entityType: 'trade',
-      entityId: trade.id,
-      before: tradeSnapshot(trade),
-      after: tradeSnapshot(after),
-    });
-    return after;
+    return resolveTrade(tx, this.audit, org, trade, PARTY_RESOLUTIONS[action], now);
   }
-
-  /** TRADE_* notifications in this org, caused by the calling member. */
-  private notify(
-    tx: Tx,
-    org: OrgContext,
-    type: NotificationType,
-    trade: TradeForNotice,
-    to: Parameters<typeof notifyTrade>[5],
-  ): Promise<void> {
-    return notifyTrade(this.notifications, tx, org.orgId, type, trade, to, org.membershipId);
-  }
-
-  /**
-   * Both final schedules: the initiator against the counterparty's shift with their own shift
-   * removed, and vice versa. One loader call per side (each person's week around the shift they
-   * receive). Read-only; callers hold the locks they need.
-   */
-  private async recheck(db: Tx, org: OrgContext, t: TradeParties): Promise<TradeCheck> {
-    const toInitiator = EligibilityLoader.toTargetShift(t.counterpartyShift);
-    const toCounterparty = EligibilityLoader.toTargetShift(t.initiatorShift);
-    const a = await this.loader.load(db, org, toInitiator, [t.initiatorMembershipId]);
-    const b = await this.loader.load(db, org, toCounterparty, [t.counterpartyMembershipId]);
-    const initiator = toSideCheck(a.get(t.initiatorMembershipId), t.initiatorShift.id, toInitiator);
-    const counterparty = toSideCheck(
-      b.get(t.counterpartyMembershipId),
-      t.counterpartyShift.id,
-      toCounterparty,
-    );
-    return { initiator, counterparty, ready: initiator.eligible && counterparty.eligible };
-  }
-
-  private async findTrade(org: OrgContext, tradeId: string): Promise<TradeWithNames> {
-    const row = await this.prisma.tradeRequest.findFirst({
-      where: { id: tradeId, organizationId: org.orgId },
-      include: withNames,
-    });
-    if (!row) throw notFound();
-    return row;
-  }
-}
-
-function toSideCheck(
-  entry: LoadedCandidate | undefined,
-  outgoingShiftId: string,
-  incoming: TargetShift,
-): TradeSideCheck {
-  if (!entry) return { eligible: false, failedRules: ['NOT_ACTIVE'] };
-  const r = checkTradeSide({ ctx: entry.ctx, outgoingShiftId, incoming });
-  return { eligible: r.eligible, failedRules: [...r.failedRules] };
 }

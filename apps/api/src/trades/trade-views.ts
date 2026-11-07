@@ -77,3 +77,23 @@ export function tradeSnapshot(row: TradeRequest) {
     resolutionReason: row.resolutionReason,
   };
 }
+
+/** A trade with both shifts and the parties' current display names (for the DTO). */
+export const withNames = {
+  ...tradeInclude,
+  initiator: { select: { displayName: true } },
+  counterparty: { select: { displayName: true } },
+} satisfies Prisma.TradeRequestInclude;
+export type TradeWithNames = Prisma.TradeRequestGetPayload<{ include: typeof withNames }>;
+
+export const toDto = (row: TradeWithNames): TradeDto =>
+  toTradeDto(row, {
+    initiator: row.initiator.displayName,
+    counterparty: row.counterparty.displayName,
+  });
+
+/** A shift with its required skills (what the eligibility recheck needs). */
+export const shiftWithSkills = {
+  skills: { select: { skillId: true } },
+} satisfies Prisma.ShiftInclude;
+export type ShiftWithSkills = Prisma.ShiftGetPayload<{ include: typeof shiftWithSkills }>;

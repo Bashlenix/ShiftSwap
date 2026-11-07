@@ -9,6 +9,7 @@ import type {
 } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/domain-error';
+import { assertSelfApprovalAllowed } from '../common/self-approval';
 import { Prisma } from '../generated/prisma/client';
 import { checkEligibility } from '../matching/eligibility';
 import { EligibilityLoader } from '../matching/eligibility-loader';
@@ -545,19 +546,11 @@ export class OffersService {
 
       const selfApproved = offer.originalOwnerMembershipId === org.membershipId;
       if (selfApproved) {
-        const approvers = await tx.membership.count({
-          where: {
-            organizationId: org.orgId,
-            status: 'ACTIVE',
-            accessLevel: { in: ['MANAGER', 'ADMIN'] },
-          },
-        });
-        if (approvers !== 1) {
-          throw new DomainError(
-            'SELF_APPROVAL_FORBIDDEN',
-            'Another manager has to approve your own shift',
-          );
-        }
+        await assertSelfApprovalAllowed(
+          tx,
+          org.orgId,
+          'Another manager has to approve your own shift',
+        );
       }
 
       // The shift is still the owner's, so IS_OWNER only fires for the owner, not the candidate.

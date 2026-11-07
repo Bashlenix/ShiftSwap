@@ -146,8 +146,11 @@ describe('tenancy and permission sweep', () => {
     return { params: { ...base(), offerId }, body: body?.(offerId) } satisfies Req;
   };
   const swap = (fn: (req: Req, f: Fixture) => Req): Variant['mutate'] => fn;
-  /** Employee gives a fresh shift, employee2 gives one back: a PROPOSED trade, version 1. */
-  const mkTrade = async () => {
+  /**
+   * Employee gives a fresh shift, employee2 gives one back: a PROPOSED trade, version 1 (or one
+   * employee2 already accepted when `pending`).
+   */
+  const mkTrade = async (pending = false) => {
     const x = await mkShift(f.a.employeeId);
     const y = await mkShift(f.a.employee2Id);
     const trade = await ctx.prisma.tradeRequest.create({
@@ -160,6 +163,9 @@ describe('tenancy and permission sweep', () => {
         initiatorShiftVersion: x.version,
         counterpartyShiftVersion: y.version,
         expiresAt: new Date(x.startAt.getTime() - 2 * 3600_000),
+        ...(pending
+          ? { status: 'PENDING_MANAGER_APPROVAL' as const, counterpartyConsentedAt: new Date() }
+          : {}),
       },
     });
     return { params: { ...base(), tradeId: trade.id }, body: { version: 1 } } satisfies Req;
@@ -608,6 +614,22 @@ describe('tenancy and permission sweep', () => {
       expected: 200,
       managerOnly: false,
       setup: () => mkTrade(),
+      foreign: [tradeB],
+    },
+    {
+      route: 'POST orgs/:orgId/trades/:tradeId/approve',
+      actor: 'manager',
+      expected: 200,
+      managerOnly: true,
+      setup: () => mkTrade(true),
+      foreign: [tradeB],
+    },
+    {
+      route: 'POST orgs/:orgId/trades/:tradeId/reject',
+      actor: 'manager',
+      expected: 200,
+      managerOnly: true,
+      setup: () => mkTrade(true),
       foreign: [tradeB],
     },
     {
