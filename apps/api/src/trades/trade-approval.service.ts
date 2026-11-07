@@ -10,14 +10,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import { toAuditSnapshot } from '../shifts/shift-mapper';
 import type { OrgContext } from '../tenancy/org-context.decorator';
 import { lockTrade } from './trade-locks';
-import { assertVersion, conflict, expired, ineligible } from './trade-rules';
+import { assertVersion, conflict, ineligible } from './trade-rules';
 import { assertTradeTransition } from './trade-state';
 import {
+  expireOrFlagIfExpired,
   findTradeDto,
   lockTradeParties,
   notifyTradeAs,
   recheckTrade,
   resolveTrade,
+  runExpiring,
+  TRADE_IS_EXPIRED,
 } from './trade-steps';
 import type { ShiftWithSkills } from './trade-views';
 
@@ -33,7 +36,10 @@ type InvalidationReason = Extract<
  * invalidation is not rolled back with it (same pattern as OffersService.approve).
  */
 type ApproveOutcome =
-  { kind: 'approved' } | { kind: 'changed' } | { kind: 'ineligible'; check: TradeCheck };
+  | { kind: 'approved' }
+  | { kind: 'expired' }
+  | { kind: 'changed' }
+  | { kind: 'ineligible'; check: TradeCheck };
 
 /**
  * Manager decisions on a PENDING_MANAGER_APPROVAL trade: approve (the atomic swap) and reject.
@@ -57,89 +63,94 @@ export class TradeApprovalService {
   async approve(org: OrgContext, tradeId: string, version: number): Promise<TradeDto> {
     const now = new Date();
 
-    const outcome = await this.prisma.$transaction(async (tx): Promise<ApproveOutcome> => {
-      const trade = await lockTrade(tx, org.orgId, tradeId);
-      if (trade.status === 'APPROVED' && trade.resolvedByMembershipId === org.membershipId) {
-        return { kind: 'approved' }; // idempotent repeat
-      }
-      assertTradeTransition(trade.status, 'APPROVED');
-      assertVersion(trade.version, version);
-      if (now >= trade.expiresAt) throw expired();
-      const selfApproved =
-        org.membershipId === trade.initiatorMembershipId ||
-        org.membershipId === trade.counterpartyMembershipId;
-      if (selfApproved) {
-        await assertSelfApprovalAllowed(
+    const outcome = await runExpiring(
+      this.prisma,
+      async (tx): Promise<ApproveOutcome | typeof TRADE_IS_EXPIRED> => {
+        const trade = await lockTrade(tx, org.orgId, tradeId);
+        if (await expireOrFlagIfExpired(tx, this.audit, this.notifications, trade, now)) {
+          return TRADE_IS_EXPIRED;
+        }
+        if (trade.status === 'APPROVED' && trade.resolvedByMembershipId === org.membershipId) {
+          return { kind: 'approved' }; // idempotent repeat
+        }
+        assertTradeTransition(trade.status, 'APPROVED');
+        assertVersion(trade.version, version);
+        const selfApproved =
+          org.membershipId === trade.initiatorMembershipId ||
+          org.membershipId === trade.counterpartyMembershipId;
+        if (selfApproved) {
+          await assertSelfApprovalAllowed(
+            tx,
+            org.orgId,
+            'Another manager has to approve an exchange you are part of',
+          );
+        }
+
+        const { match, openOffers } = await lockTradeParties(tx, org, trade);
+        if (!match.ok) {
+          await this.invalidate(tx, org, trade, match.reason, now);
+          return { kind: 'changed' };
+        }
+        const parties = match.parties;
+        if (openOffers > 0) throw conflict('One of these shifts is now offered');
+
+        const check = await recheckTrade(this.loader, tx, org, parties);
+        if (!check.ready) {
+          await this.invalidate(tx, org, trade, 'RECHECK_FAILED', now, {
+            initiator: check.initiator.failedRules,
+            counterparty: check.counterparty.failedRules,
+          });
+          return { kind: 'ineligible', check };
+        }
+
+        // The swap. Each write is guarded by id, org, version and the expected assignee; anything
+        // but exactly one row throws, which rolls back BOTH writes and everything after them.
+        await this.reassign(
           tx,
-          org.orgId,
-          'Another manager has to approve an exchange you are part of',
+          org,
+          parties.initiatorShift,
+          trade.initiatorMembershipId,
+          trade.counterpartyMembershipId,
         );
-      }
-
-      const { match, openOffers } = await lockTradeParties(tx, org, trade);
-      if (!match.ok) {
-        await this.invalidate(tx, org, trade, match.reason, now);
-        return { kind: 'changed' };
-      }
-      const parties = match.parties;
-      if (openOffers > 0) throw conflict('One of these shifts is now offered');
-
-      const check = await recheckTrade(this.loader, tx, org, parties);
-      if (!check.ready) {
-        await this.invalidate(tx, org, trade, 'RECHECK_FAILED', now, {
-          initiator: check.initiator.failedRules,
-          counterparty: check.counterparty.failedRules,
+        await this.reassign(
+          tx,
+          org,
+          parties.counterpartyShift,
+          trade.counterpartyMembershipId,
+          trade.initiatorMembershipId,
+        );
+        const after = await resolveTrade(
+          tx,
+          this.audit,
+          org,
+          trade,
+          { status: 'APPROVED', audit: 'trade.approved' },
+          now,
+          { selfApproved },
+        );
+        for (const [shift, to] of [
+          [parties.initiatorShift, trade.counterpartyMembershipId],
+          [parties.counterpartyShift, trade.initiatorMembershipId],
+        ] as const) {
+          const snapshot = { ...toAuditSnapshot(shift), version: shift.version };
+          await this.audit.record(tx, {
+            orgId: org.orgId,
+            actorMembershipId: org.membershipId,
+            action: 'shift.updated',
+            entityType: 'shift',
+            entityId: shift.id,
+            before: snapshot,
+            after: { ...snapshot, assignedMembershipId: to, version: shift.version + 1 },
+            metadata: { tradeId: trade.id },
+          });
+        }
+        await notifyTradeAs(this.notifications, tx, org, 'TRADE_APPROVED', after, {
+          initiator: true,
+          counterparty: true,
         });
-        return { kind: 'ineligible', check };
-      }
-
-      // The swap. Each write is guarded by id, org, version and the expected assignee; anything
-      // but exactly one row throws, which rolls back BOTH writes and everything after them.
-      await this.reassign(
-        tx,
-        org,
-        parties.initiatorShift,
-        trade.initiatorMembershipId,
-        trade.counterpartyMembershipId,
-      );
-      await this.reassign(
-        tx,
-        org,
-        parties.counterpartyShift,
-        trade.counterpartyMembershipId,
-        trade.initiatorMembershipId,
-      );
-      const after = await resolveTrade(
-        tx,
-        this.audit,
-        org,
-        trade,
-        { status: 'APPROVED', audit: 'trade.approved' },
-        now,
-        { selfApproved },
-      );
-      for (const [shift, to] of [
-        [parties.initiatorShift, trade.counterpartyMembershipId],
-        [parties.counterpartyShift, trade.initiatorMembershipId],
-      ] as const) {
-        const snapshot = { ...toAuditSnapshot(shift), version: shift.version };
-        await this.audit.record(tx, {
-          orgId: org.orgId,
-          actorMembershipId: org.membershipId,
-          action: 'shift.updated',
-          entityType: 'shift',
-          entityId: shift.id,
-          before: snapshot,
-          after: { ...snapshot, assignedMembershipId: to, version: shift.version + 1 },
-          metadata: { tradeId: trade.id },
-        });
-      }
-      await notifyTradeAs(this.notifications, tx, org, 'TRADE_APPROVED', after, {
-        initiator: true,
-        counterparty: true,
-      });
-      return { kind: 'approved' };
-    });
+        return { kind: 'approved' };
+      },
+    );
 
     if (outcome.kind === 'changed') {
       throw conflict('A shift in this exchange has changed, so the exchange was cancelled');
@@ -151,14 +162,16 @@ export class TradeApprovalService {
   /** PENDING -> REJECTED; both people are told and keep their shifts. Repeat -> 200. */
   async reject(org: OrgContext, tradeId: string, version: number): Promise<TradeDto> {
     const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    await runExpiring(this.prisma, async (tx) => {
       const trade = await lockTrade(tx, org.orgId, tradeId);
+      if (await expireOrFlagIfExpired(tx, this.audit, this.notifications, trade, now)) {
+        return TRADE_IS_EXPIRED;
+      }
       if (trade.status === 'REJECTED' && trade.resolvedByMembershipId === org.membershipId) {
         return; // idempotent repeat
       }
       assertTradeTransition(trade.status, 'REJECTED');
       assertVersion(trade.version, version);
-      if (now >= trade.expiresAt) throw expired();
       const after = await resolveTrade(
         tx,
         this.audit,

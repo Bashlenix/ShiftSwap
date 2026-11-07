@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { NotificationType } from '@shiftswap/shared';
 import { DateTime } from 'luxon';
 import { AuditService } from '../src/audit/audit.service';
+import { TradesService } from '../src/trades/trades.service';
 import { api, createTestApp, makeMember, makeOrg, type TestCtx } from './helpers/test-app';
 
 type Member = { membershipId: string; cookie?: string };
@@ -10,13 +11,13 @@ const TZ = 'Europe/Berlin';
 const LEAD_MIN = 120;
 
 let dayCounter = 3;
-/** A fresh Berlin-local day (2 days apart) at 10:00, 4 h long: never overlaps or breaks rest. */
+/** A fresh Berlin-local day (4 days apart) at 10:00, 4 h long: never overlaps or breaks rest. */
 function nextSlot(hours = 4) {
   const start = DateTime.now()
     .setZone(TZ)
     .plus({ days: dayCounter })
     .set({ hour: 10, minute: 0, second: 0, millisecond: 0 });
-  dayCounter += 2;
+  dayCounter += 4;
   return { startAt: start.toJSDate(), endAt: start.plus({ hours }).toJSDate() };
 }
 
@@ -294,7 +295,7 @@ describe('trades API: approve and reject', () => {
       expect(await assignments([t.x, t.y])).toEqual(before);
     });
 
-    it('expired trade -> 409 TRADE_EXPIRED, nothing changes', async () => {
+    it('expired trade -> 409 TRADE_EXPIRED, trade expires, shifts unchanged', async () => {
       const t = await pendingTrade();
       const before = await assignments([t.x, t.y]);
       await ctx.prisma.tradeRequest.update({
@@ -304,7 +305,7 @@ describe('trades API: approve and reject', () => {
       const res = await approve(max, t.id);
       expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('TRADE_EXPIRED');
-      expect((await trade(t.id)).status).toBe('PENDING_MANAGER_APPROVAL');
+      expect((await trade(t.id)).status).toBe('EXPIRED');
       expect(await assignments([t.x, t.y])).toEqual(before);
     });
 
@@ -667,5 +668,180 @@ describe('trades API: approve and reject', () => {
         expect(retry.body.status).toBe('APPROVED');
       },
     );
+  });
+
+  describe('expiry', () => {
+    const proposedTrade = async () => {
+      const x = await makeShift(anna.membershipId);
+      const y = await makeShift(ben.membershipId);
+      const res = await api(app, anna.cookie).post(url()).send({ myShiftId: x, theirShiftId: y });
+      expect(res.status).toBe(201);
+      return { id: res.body.id as string, x, y };
+    };
+    const makeDue = (id: string) =>
+      ctx.prisma.tradeRequest.update({
+        where: { id },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+    const act = (who: Member, id: string, action: string, version: number) =>
+      api(app, who.cookie)
+        .post(url(`/${id}/${action}`))
+        .send({ version });
+    const expectExpiredCommitted = async (id: string, version: number) => {
+      const row = await trade(id);
+      expect(row).toMatchObject({
+        status: 'EXPIRED',
+        resolutionReason: 'EXPIRED',
+        resolvedByMembershipId: null,
+        version,
+      });
+      expect(row.resolvedAt).not.toBeNull();
+      const audit = await ctx.prisma.auditLog.findMany({
+        where: { entityId: id, action: 'trade.expired' },
+      });
+      expect(audit).toHaveLength(1);
+      expect(audit[0].actorMembershipId).toBeNull();
+    };
+
+    it('accept on a due PROPOSED trade -> 409 TRADE_EXPIRED, EXPIRED committed, parties told', async () => {
+      const t = await proposedTrade();
+      const before = await assignments([t.x, t.y]);
+      await makeDue(t.id);
+      const res = await act(ben, t.id, 'accept', 1);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('TRADE_EXPIRED');
+      await expectExpiredCommitted(t.id, 2);
+      expect(await assignments([t.x, t.y])).toEqual(before);
+      // system event: nobody is dropped as actor, managers only if it was PENDING
+      for (const m of [anna, ben]) {
+        expect(await notificationsFor(m.membershipId, 'TRADE_EXPIRED', t.id)).toHaveLength(1);
+      }
+      expect(await notificationsFor(max.membershipId, 'TRADE_EXPIRED', t.id)).toHaveLength(0);
+      // repeat is still TRADE_EXPIRED, nothing written twice
+      const again = await act(ben, t.id, 'accept', 1);
+      expect(again.status).toBe(409);
+      expect(again.body.error.code).toBe('TRADE_EXPIRED');
+      expect((await act(anna, t.id, 'cancel', 2)).body.error.code).toBe('TRADE_EXPIRED');
+      await expectExpiredCommitted(t.id, 2);
+    });
+
+    it('approve on a due PENDING trade -> 409 TRADE_EXPIRED, EXPIRED committed, managers told too', async () => {
+      const t = await pendingTrade();
+      const before = await assignments([t.x, t.y]);
+      await makeDue(t.id);
+      const res = await approve(max, t.id);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('TRADE_EXPIRED');
+      await expectExpiredCommitted(t.id, 3);
+      expect(await assignments([t.x, t.y])).toEqual(before);
+      for (const m of [anna, ben, max, mia]) {
+        expect(await notificationsFor(m.membershipId, 'TRADE_EXPIRED', t.id)).toHaveLength(1);
+      }
+      expect((await approve(max, t.id, 3)).body.error.code).toBe('TRADE_EXPIRED');
+      expect((await reject(max, t.id, 3)).body.error.code).toBe('TRADE_EXPIRED');
+    });
+
+    it.each([
+      ['reject', 'pending', 'max'],
+      ['cancel', 'pending', 'anna'],
+      ['cancel', 'proposed', 'anna'],
+      ['decline', 'proposed', 'ben'],
+    ] as const)(
+      '%s on a due %s trade -> 409 TRADE_EXPIRED, EXPIRED committed',
+      async (action, kind, name) => {
+        const who = { max, anna, ben }[name];
+        const t = kind === 'pending' ? await pendingTrade() : await proposedTrade();
+        await makeDue(t.id);
+        const res = await act(who, t.id, action, kind === 'pending' ? 2 : 1);
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('TRADE_EXPIRED');
+        await expectExpiredCommitted(t.id, kind === 'pending' ? 3 : 2);
+      },
+    );
+
+    it('a stale version on a due trade is still TRADE_EXPIRED', async () => {
+      const t = await proposedTrade();
+      await makeDue(t.id);
+      const res = await act(ben, t.id, 'accept', 99);
+      expect(res.body.error.code).toBe('TRADE_EXPIRED');
+      await expectExpiredCommitted(t.id, 2);
+    });
+
+    it('a trade that is not due is untouched by the lazy check', async () => {
+      const t = await proposedTrade();
+      expect((await act(ben, t.id, 'accept', 1)).status).toBe(200);
+      expect((await trade(t.id)).status).toBe('PENDING_MANAGER_APPROVAL');
+    });
+
+    it('a repeat accept on a trade that is now due expires it instead of a stale 200', async () => {
+      const t = await pendingTrade();
+      await makeDue(t.id);
+      const res = await act(ben, t.id, 'accept', 1);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('TRADE_EXPIRED');
+      await expectExpiredCommitted(t.id, 3);
+    });
+
+    it('expireDue skips a trade whose row lock is held, then expires it on the next sweep', async () => {
+      const service = app.get(TradesService);
+      await service.expireDue(new Date()); // drain
+      const held = await proposedTrade();
+      const free = await proposedTrade();
+      await makeDue(held.id);
+      await makeDue(free.id);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const hasLock = new Promise<void>((r) => (locked = r));
+      const holder = ctx.prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "trade_requests" WHERE id = ${held.id} FOR UPDATE`;
+          locked();
+          await gate;
+        },
+        { timeout: 30_000 },
+      );
+      await hasLock;
+      try {
+        expect(await service.expireDue(new Date())).toBe(1);
+        expect((await trade(held.id)).status).toBe('PROPOSED');
+        expect((await trade(free.id)).status).toBe('EXPIRED');
+      } finally {
+        release();
+        await holder;
+      }
+      expect(await service.expireDue(new Date())).toBe(1);
+      await expectExpiredCommitted(held.id, 2);
+    });
+
+    it('expireDue flips due PROPOSED and PENDING trades, skips the rest, returns the count', async () => {
+      const service = app.get(TradesService);
+      await service.expireDue(new Date()); // drain trades other tests left due
+      const dueProposed = await proposedTrade();
+      const duePending = await pendingTrade();
+      const notDue = await proposedTrade();
+      const declined = await proposedTrade();
+      expect((await act(ben, declined.id, 'decline', 1)).status).toBe(200);
+      await makeDue(dueProposed.id);
+      await makeDue(duePending.id);
+      await makeDue(declined.id);
+      const beforeShifts = await assignments([dueProposed.x, dueProposed.y, duePending.x]);
+
+      const count = await service.expireDue(new Date());
+      expect(count).toBe(2);
+      await expectExpiredCommitted(dueProposed.id, 2);
+      await expectExpiredCommitted(duePending.id, 3);
+      expect((await trade(notDue.id)).status).toBe('PROPOSED');
+      expect((await trade(declined.id)).status).toBe('DECLINED');
+      expect(await assignments([dueProposed.x, dueProposed.y, duePending.x])).toEqual(beforeShifts);
+      expect(await notificationsFor(max.membershipId, 'TRADE_EXPIRED', duePending.id)).toHaveLength(
+        1,
+      );
+      expect(
+        await notificationsFor(max.membershipId, 'TRADE_EXPIRED', dueProposed.id),
+      ).toHaveLength(0);
+      expect(await ctx.prisma.offer.count({ where: { shiftId: { in: [dueProposed.x] } } })).toBe(0);
+      expect(await service.expireDue(new Date())).toBe(0);
+    });
   });
 });

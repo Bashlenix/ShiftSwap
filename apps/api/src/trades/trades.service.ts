@@ -25,14 +25,18 @@ import {
   notFound,
   type TradeParties,
 } from './trade-rules';
-import { TRADE_INITIAL_STATUS, assertTradeTransition } from './trade-state';
+import { TRADE_INITIAL_STATUS, assertTradeTransition, isActiveTrade } from './trade-state';
 import {
   findTrade,
+  expireOrFlagIfExpired,
+  expireTrade,
   findTradeDto,
   lockTradeParties,
   notifyTradeAs,
   recheckTrade,
   resolveTrade,
+  runExpiring,
+  TRADE_IS_EXPIRED,
   type TradeResolution,
 } from './trade-steps';
 import { shiftWithSkills, toDto, tradeSnapshot, withNames } from './trade-views';
@@ -223,13 +227,15 @@ export class TradesService {
    */
   async accept(org: OrgContext, tradeId: string, version: number): Promise<TradeDto> {
     const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    await runExpiring(this.prisma, async (tx) => {
       const trade = await lockTrade(tx, org.orgId, tradeId);
       assertParty(org, trade, 'counterparty');
+      if (await expireOrFlagIfExpired(tx, this.audit, this.notifications, trade, now)) {
+        return TRADE_IS_EXPIRED;
+      }
       if (trade.status === 'PENDING_MANAGER_APPROVAL') return; // idempotent repeat
       assertVersion(trade.version, version);
       assertTradeTransition(trade.status, 'PENDING_MANAGER_APPROVAL');
-      if (now >= trade.expiresAt) throw expired();
 
       const { match, openOffers } = await lockTradeParties(tx, org, trade);
       if (!match.ok) throw conflict('A shift in this exchange has changed since it was proposed');
@@ -270,13 +276,15 @@ export class TradesService {
   /** Counterparty says no: PROPOSED -> DECLINED; the initiator is told. */
   async decline(org: OrgContext, tradeId: string, version: number): Promise<TradeDto> {
     const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    await runExpiring(this.prisma, async (tx) => {
       const trade = await lockTrade(tx, org.orgId, tradeId);
       assertParty(org, trade, 'counterparty');
+      if (await expireOrFlagIfExpired(tx, this.audit, this.notifications, trade, now)) {
+        return TRADE_IS_EXPIRED;
+      }
       if (trade.status === 'DECLINED') return; // idempotent repeat
       assertVersion(trade.version, version);
       assertTradeTransition(trade.status, 'DECLINED');
-      if (now >= trade.expiresAt) throw expired();
       const after = await this.resolveByParty(tx, org, trade, 'DECLINE', now);
       await notifyTradeAs(this.notifications, tx, org, 'TRADE_DECLINED', after, {
         initiator: true,
@@ -288,13 +296,15 @@ export class TradesService {
   /** Initiator withdraws (PROPOSED or PENDING): counterparty told, managers only if PENDING. */
   async cancel(org: OrgContext, tradeId: string, version: number): Promise<TradeDto> {
     const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    await runExpiring(this.prisma, async (tx) => {
       const trade = await lockTrade(tx, org.orgId, tradeId);
       assertParty(org, trade, 'initiator');
+      if (await expireOrFlagIfExpired(tx, this.audit, this.notifications, trade, now)) {
+        return TRADE_IS_EXPIRED;
+      }
       if (trade.status === 'CANCELLED') return; // idempotent repeat
       assertVersion(trade.version, version);
       assertTradeTransition(trade.status, 'CANCELLED');
-      if (now >= trade.expiresAt) throw expired();
       const after = await this.resolveByParty(tx, org, trade, 'CANCEL', now);
       const wasPending = trade.status === 'PENDING_MANAGER_APPROVAL';
       await notifyTradeAs(this.notifications, tx, org, 'TRADE_CANCELLED', after, {
@@ -303,6 +313,37 @@ export class TradesService {
       });
     });
     return findTradeDto(this.prisma, org, tradeId);
+  }
+
+  /* ------------------------------------------------------------------ expiry */
+
+  /**
+   * Batch expiry (scheduler), across orgs like OffersService.expireDue: locks due active trades
+   * with FOR UPDATE SKIP LOCKED (ascending id; a trade in the middle of an approve is skipped
+   * and left to the next sweep or lazy expiry), expires each with audit and notifications.
+   * Takes no shift or membership locks: assignments never change on expiry.
+   */
+  async expireDue(now: Date): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      const due = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "trade_requests"
+         WHERE status = ANY(${ACTIVE}::"TradeStatus"[]) AND expires_at <= ${now}
+         ORDER BY id FOR UPDATE SKIP LOCKED`;
+      if (due.length === 0) return 0;
+      const rows = await tx.tradeRequest.findMany({
+        where: { id: { in: due.map((r) => r.id) } },
+        orderBy: { id: 'asc' },
+      });
+      const managersByOrg = new Map<string, string[]>();
+      let expiredCount = 0;
+      for (const row of rows) {
+        // Per-row guard: never let one odd row roll back the whole cross-org sweep.
+        if (!isActiveTrade(row.status) || row.expiresAt > now) continue;
+        await expireTrade(tx, this.audit, this.notifications, row, now, managersByOrg);
+        expiredCount += 1;
+      }
+      return expiredCount;
+    });
   }
 
   /* ------------------------------------------------------------------ helpers */

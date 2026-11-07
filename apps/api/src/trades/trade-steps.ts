@@ -9,12 +9,14 @@ import type {
 import type { AuditService } from '../audit/audit.service';
 import type { Prisma, TradeRequest } from '../generated/prisma/client';
 import { EligibilityLoader } from '../matching/eligibility-loader';
+import type { PrismaService } from '../prisma/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
 import { lockMemberships } from './trade-locks';
 import { notifyTrade, type TradeForNotice } from './trade-notifications';
-import { matchParties, notFound, toSideCheck, type TradeParties } from './trade-rules';
+import { expired, matchParties, notFound, toSideCheck, type TradeParties } from './trade-rules';
+import { assertTradeTransition, isActiveTrade } from './trade-state';
 import {
   shiftWithSkills,
   toDto,
@@ -162,4 +164,96 @@ export async function findTradeDto(
   tradeId: string,
 ): Promise<TradeDto> {
   return toDto(await findTrade(db, org, tradeId));
+}
+
+/**
+ * System expiry of one locked, active trade: EXPIRED / reason EXPIRED, resolvedBy null, audited
+ * as `trade.expired` with no actor. Both parties are told (nobody is dropped as the actor), and
+ * the managers too if it was PENDING. Never touches shift assignments or creates offers.
+ */
+export async function expireTrade(
+  tx: Tx,
+  audit: AuditService,
+  notifications: NotificationsService,
+  trade: TradeRequest,
+  now: Date,
+  managersByOrg: Map<string, string[]> = new Map(),
+): Promise<void> {
+  assertTradeTransition(trade.status, 'EXPIRED');
+  const after = await tx.tradeRequest.update({
+    where: { id: trade.id },
+    data: {
+      status: 'EXPIRED',
+      resolutionReason: 'EXPIRED',
+      resolvedByMembershipId: null,
+      resolvedAt: now,
+      version: { increment: 1 },
+    },
+    include: tradeInclude,
+  });
+  await audit.record(tx, {
+    orgId: trade.organizationId,
+    actorMembershipId: null,
+    action: 'trade.expired',
+    entityType: 'trade',
+    entityId: trade.id,
+    before: tradeSnapshot(trade),
+    after: tradeSnapshot(after),
+  });
+  let managers: string[] = [];
+  if (trade.status === 'PENDING_MANAGER_APPROVAL') {
+    const cached = managersByOrg.get(trade.organizationId);
+    managers = cached ?? (await notifications.managerIds(tx, trade.organizationId));
+    managersByOrg.set(trade.organizationId, managers);
+  }
+  await notifyTrade(
+    notifications,
+    tx,
+    trade.organizationId,
+    'TRADE_EXPIRED',
+    after,
+    {
+      initiator: true,
+      counterparty: true,
+      managers,
+    },
+    null,
+  );
+}
+
+/** Returned from a transaction callback to say "the trade is EXPIRED"; see `runExpiring`. */
+export const TRADE_IS_EXPIRED = Symbol('trade-is-expired');
+
+/**
+ * Runs a trade action's transaction and, AFTER it committed, answers TRADE_EXPIRED when the
+ * callback returned TRADE_IS_EXPIRED. Throwing inside the callback would roll back the expiry
+ * write, so every action goes through here and none can forget the trailing throw.
+ */
+export async function runExpiring<T>(
+  prisma: Pick<PrismaService, '$transaction'>,
+  fn: (tx: Tx) => Promise<T | typeof TRADE_IS_EXPIRED>,
+): Promise<T> {
+  const result = await prisma.$transaction(fn);
+  if (result === TRADE_IS_EXPIRED) throw expired();
+  return result;
+}
+
+/**
+ * Lazy expiry check for a trade locked by the caller; run it before any other state check
+ * (also before idempotent-repeat shortcuts, so a due trade never answers a stale 200).
+ * Returns true when the trade is EXPIRED: it was already (nothing written) or was active and
+ * past `expiresAt` and has just been flipped. The caller then returns TRADE_IS_EXPIRED from
+ * its transaction. Returns false for a live or non-expirable (terminal) trade.
+ */
+export async function expireOrFlagIfExpired(
+  tx: Tx,
+  audit: AuditService,
+  notifications: NotificationsService,
+  trade: TradeRequest,
+  now: Date,
+): Promise<boolean> {
+  if (trade.status === 'EXPIRED') return true;
+  if (!isActiveTrade(trade.status) || now < trade.expiresAt) return false;
+  await expireTrade(tx, audit, notifications, trade, now);
+  return true;
 }
