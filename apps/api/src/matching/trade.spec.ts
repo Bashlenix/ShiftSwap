@@ -1,0 +1,213 @@
+import type { Preference } from '@shiftswap/shared';
+import { DateTime } from 'luxon';
+import { checkTrade, checkTradeSide, rankTradeOptions, type TradeSide } from './trade';
+import type {
+  Candidate,
+  EligibilityContext,
+  OrgPolicy,
+  ScheduledShift,
+  TargetShift,
+} from './types';
+
+const TZ = 'Europe/Berlin';
+const at = (s: string) => DateTime.fromISO(s, { zone: TZ }).toJSDate();
+const sh = (id: string, a: string, b: string): ScheduledShift => ({
+  id,
+  startAt: at(a),
+  endAt: at(b),
+});
+const target = (s: ScheduledShift, owner: string, skills: string[] = ['S']): TargetShift => ({
+  ...s,
+  requiredSkillIds: skills,
+  assignedMembershipId: owner,
+});
+
+const org: OrgPolicy = {
+  timezone: TZ,
+  defaultWeeklyLimitMin: 2400,
+  minRestMin: 660,
+  maxDailyMin: 600,
+};
+const person = (id: string, over: Partial<Candidate> = {}): Candidate => ({
+  id,
+  status: 'ACTIVE',
+  hasLogin: true,
+  skillIds: ['S'],
+  weeklyLimitMin: null,
+  ...over,
+});
+const ctx = (
+  c: Candidate,
+  shifts: ScheduledShift[],
+  over: Partial<EligibilityContext> = {},
+): EligibilityContext => ({
+  org,
+  candidate: c,
+  candidateShifts: shifts,
+  unavailability: [],
+  ...over,
+});
+
+// Anna works X (Fri evening), Ben works Y (Sat evening).
+const X = sh('X', '2026-11-13T17:00', '2026-11-13T23:00');
+const Y = sh('Y', '2026-11-14T17:00', '2026-11-14T23:00');
+const annaSide = (over: Partial<EligibilityContext> = {}, shifts = [X]): TradeSide => ({
+  ctx: ctx(person('anna'), shifts, over),
+  outgoingShiftId: 'X',
+  incoming: target(Y, 'ben'),
+});
+const benSide = (over: Partial<EligibilityContext> = {}, shifts = [Y]): TradeSide => ({
+  ctx: ctx(person('ben'), shifts, over),
+  outgoingShiftId: 'Y',
+  incoming: target(X, 'anna'),
+});
+
+describe('checkTrade', () => {
+  it('passes a clean exchange on both sides', () => {
+    expect(checkTrade(annaSide(), benSide())).toEqual({
+      initiator: { eligible: true, failedRules: [] },
+      counterparty: { eligible: true, failedRules: [] },
+      ready: true,
+    });
+  });
+
+  it('removes the outgoing shift before checking: swapping two overlapping shifts is fine', () => {
+    const A = sh('A', '2026-11-13T17:00', '2026-11-13T23:00');
+    const B = sh('B', '2026-11-13T18:00', '2026-11-13T23:30');
+    const anna: TradeSide = {
+      ctx: ctx(person('anna'), [A]),
+      outgoingShiftId: 'A',
+      incoming: target(B, 'ben'),
+    };
+    const ben: TradeSide = {
+      ctx: ctx(person('ben'), [B]),
+      outgoingShiftId: 'B',
+      incoming: target(A, 'anna'),
+    };
+    expect(checkTrade(anna, ben).ready).toBe(true);
+  });
+
+  it('MISSING_SKILL on the side that receives a shift it cannot do', () => {
+    const r = checkTrade(annaSide(), { ...benSide(), incoming: target(X, 'anna', ['BAR']) });
+    expect(r.counterparty.failedRules).toEqual(['MISSING_SKILL']);
+    expect(r.initiator.eligible).toBe(true);
+    expect(r.ready).toBe(false);
+  });
+
+  it('OVERLAP with another shift the person keeps', () => {
+    const other = sh('O', '2026-11-14T16:00', '2026-11-14T18:00');
+    expect(checkTradeSide(annaSide({}, [X, other])).failedRules).toEqual(['OVERLAP']);
+  });
+
+  it('UNAVAILABLE in the incoming shift', () => {
+    const r = checkTradeSide(
+      annaSide({
+        unavailability: [{ startAt: at('2026-11-14T20:00'), endAt: at('2026-11-14T21:00') }],
+      }),
+    );
+    expect(r.failedRules).toEqual(['UNAVAILABLE']);
+  });
+
+  it('MIN_REST against a kept early shift the next morning', () => {
+    const early = sh('E', '2026-11-15T06:00', '2026-11-15T10:00');
+    expect(checkTradeSide(annaSide({}, [X, early])).failedRules).toEqual(['MIN_REST']);
+  });
+
+  it('DAILY_LIMIT when the incoming shift lands on a day already worked', () => {
+    const morning = sh('M', '2026-11-14T06:00', '2026-11-14T10:00'); // 4h + 6h incoming = 10h, rest is 7h
+    const r = checkTradeSide(
+      annaSide({ org: { ...org, minRestMin: 0, maxDailyMin: 540 } }, [X, morning]),
+    );
+    expect(r.failedRules).toEqual(['DAILY_LIMIT']);
+  });
+
+  it('WEEKLY_LIMIT counts the final schedule (outgoing removed, incoming added)', () => {
+    // Incoming is 6h, outgoing 6h: a person at exactly the limit stays at it and passes.
+    const limit = { ...org, defaultWeeklyLimitMin: 360 };
+    expect(checkTradeSide(annaSide({ org: limit })).eligible).toBe(true);
+    // A longer incoming shift tips them over.
+    const longY = sh('Y', '2026-11-14T15:00', '2026-11-14T23:00');
+    const side = { ...annaSide({ org: limit }), incoming: target(longY, 'ben') };
+    expect(checkTradeSide(side).failedRules).toEqual(['WEEKLY_LIMIT']);
+  });
+
+  it('NOT_ACTIVE for a deactivated person', () => {
+    const side = { ...annaSide(), ctx: ctx(person('anna', { status: 'DEACTIVATED' }), [X]) };
+    expect(checkTradeSide(side).failedRules).toEqual(['NOT_ACTIVE']);
+  });
+
+  it('overnight incoming shift counts toward its start day and is checked for rest', () => {
+    const night = sh('N', '2026-11-14T22:00', '2026-11-15T06:00');
+    const nextMorning = sh('K', '2026-11-15T12:00', '2026-11-15T16:00'); // 6h rest after 06:00
+    const side: TradeSide = {
+      ctx: ctx(person('anna'), [X, nextMorning]),
+      outgoingShiftId: 'X',
+      incoming: target(night, 'ben'),
+    };
+    expect(checkTradeSide(side).failedRules).toEqual(['MIN_REST']);
+  });
+
+  it('handles the DST change (29 Mar 2026): a 01:00–05:00 local shift is 3 real hours', () => {
+    const dst = sh('D', '2026-03-29T01:00', '2026-03-29T05:00');
+    const out = sh('X', '2026-03-27T17:00', '2026-03-27T20:00');
+    const side: TradeSide = {
+      ctx: ctx(person('anna'), [out], { org: { ...org, maxDailyMin: 180 } }),
+      outgoingShiftId: 'X',
+      incoming: target(dst, 'ben'),
+    };
+    expect(checkTradeSide(side).eligible).toBe(true);
+  });
+});
+
+describe('rankTradeOptions', () => {
+  const out = { startAt: at('2026-11-13T17:00'), endAt: at('2026-11-13T23:00') };
+  const opt = (
+    id: string,
+    a: string,
+    b: string,
+    my: Preference = 'NEUTRAL',
+    their: Preference = 'NEUTRAL',
+  ) => ({
+    incoming: sh(id, a, b),
+    myPreference: my,
+    theirPreference: their,
+  });
+
+  it('orders by hour difference, then preference, then same day, then proximity, then id', () => {
+    const ranked = rankTradeOptions(
+      out,
+      [
+        opt('long', '2026-11-14T13:00', '2026-11-14T23:00'), // +4h
+        opt('far', '2026-11-20T17:00', '2026-11-20T23:00'),
+        opt('near', '2026-11-14T17:00', '2026-11-14T23:00'),
+        opt('sameday', '2026-11-13T10:00', '2026-11-13T16:00'),
+        opt('liked', '2026-11-19T17:00', '2026-11-19T23:00', 'PREFERRED'),
+        opt('b-tie', '2026-11-16T17:00', '2026-11-16T23:00'),
+        opt('a-tie', '2026-11-10T17:00', '2026-11-10T23:00'),
+      ],
+      TZ,
+    );
+    expect(ranked.map((r) => r.incoming.id)).toEqual([
+      'liked',
+      'sameday',
+      'near',
+      'a-tie',
+      'b-tie',
+      'far',
+      'long',
+    ]);
+  });
+
+  it('explains each option without pay or tip data', () => {
+    const [r] = rankTradeOptions(
+      out,
+      [opt('long', '2026-11-14T13:00', '2026-11-14T23:00', 'AVOID', 'PREFERRED')],
+      TZ,
+    );
+    expect(r.reasons).toEqual({
+      hoursDeltaMin: 240,
+      myPreference: 'AVOID',
+      sameDay: false,
+    });
+  });
+});

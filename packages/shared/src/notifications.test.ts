@@ -18,18 +18,44 @@ describe('NOTIFICATION_TYPES', () => {
       'ACCEPTANCE_INVALIDATED',
       'OPEN_SHIFT_FILLED',
       'MEMBER_DEACTIVATED',
+      'TRADE_PROPOSED',
+      'TRADE_ACCEPTED',
+      'TRADE_DECLINED',
+      'TRADE_CANCELLED',
+      'TRADE_APPROVED',
+      'TRADE_REJECTED',
+      'TRADE_EXPIRED',
+      'TRADE_INVALIDATED',
     ]);
   });
 });
 
 describe('EMAIL_NOTIFICATION_TYPES', () => {
   it('is every type except MEMBER_DEACTIVATED', () => {
-    expect(EMAIL_NOTIFICATION_TYPES).toHaveLength(7);
+    expect(EMAIL_NOTIFICATION_TYPES).toHaveLength(15);
     expect(EMAIL_NOTIFICATION_TYPES).not.toContain('MEMBER_DEACTIVATED');
   });
 });
 
 describe('notificationPath', () => {
+  it('opens the trade for the two people and the review page for managers', () => {
+    expect(
+      notificationPath('o1', {
+        type: 'TRADE_PROPOSED',
+        payload: { tradeId: 't1', role: 'counterparty' },
+      }),
+    ).toBe('/orgs/o1/me/trades/t1');
+    expect(notificationPath('o1', { type: 'TRADE_APPROVED', payload: {} })).toBe(
+      '/orgs/o1/me/trades',
+    );
+    expect(
+      notificationPath('o1', {
+        type: 'TRADE_ACCEPTED',
+        payload: { tradeId: 't1', role: 'manager' },
+      }),
+    ).toBe('/orgs/o1/review');
+  });
+
   it('sends managers to the review page of the offer', () => {
     expect(
       notificationPath('o1', {

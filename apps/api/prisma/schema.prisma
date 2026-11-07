@@ -101,6 +101,7 @@ model Organization {
   auditLogs             AuditLog[]
   invites               Invite[]
   notifications         Notification[]
+  tradeRequests         TradeRequest[]
 
   @@map("organizations")
 }
@@ -133,6 +134,9 @@ model Membership {
   invites             Invite[]          @relation("InviteMembership")
   createdInvites      Invite[]          @relation("InviteCreator")
   notifications       Notification[]    @relation("NotificationRecipient")
+  initiatedTrades     TradeRequest[]    @relation("TradeInitiator")
+  counterpartyTrades  TradeRequest[]    @relation("TradeCounterparty")
+  resolvedTrades      TradeRequest[]    @relation("TradeResolver")
 
   @@unique([organizationId, userId])
   @@unique([organizationId, externalId])
@@ -205,6 +209,8 @@ model Shift {
   updatedAt            DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
   skills               ShiftSkill[]
   offers               Offer[]
+  initiatorTrades      TradeRequest[] @relation("TradeInitiatorShift")
+  counterpartyTrades   TradeRequest[] @relation("TradeCounterpartyShift")
 
   @@unique([organizationId, externalId])
   @@index([organizationId, startAt])
@@ -311,6 +317,74 @@ enum NotificationType {
   ACCEPTANCE_INVALIDATED
   OPEN_SHIFT_FILLED
   MEMBER_DEACTIVATED
+  TRADE_PROPOSED
+  TRADE_ACCEPTED
+  TRADE_DECLINED
+  TRADE_CANCELLED
+  TRADE_APPROVED
+  TRADE_REJECTED
+  TRADE_EXPIRED
+  TRADE_INVALIDATED
+}
+
+enum TradeStatus {
+  PROPOSED
+  PENDING_MANAGER_APPROVAL
+  APPROVED
+  DECLINED
+  CANCELLED
+  REJECTED
+  EXPIRED
+  INVALIDATED
+}
+
+// A direct two-person shift exchange (ADR-29): A gives shift X to B and takes B's shift Y.
+// The shifts keep their assignees until a manager approves; then both move in one transaction.
+// SQL-only constraints (not expressible in Prisma), in migration *_trade_requests; future
+// migrations must not drop them:
+//   CHECK trade_requests_distinct_members (initiator_membership_id <> counterparty_membership_id)
+//   CHECK trade_requests_distinct_shifts (initiator_shift_id <> counterparty_shift_id)
+//   CHECK trade_requests_resolution_reason_valid (resolution_reason is NULL or one of the codes)
+//   partial unique trade_requests_one_active_initiator_shift ON (initiator_shift_id) WHERE active
+//   partial unique trade_requests_one_active_counterparty_shift ON (counterparty_shift_id) WHERE active
+// ("active" = PROPOSED or PENDING_MANAGER_APPROVAL.) The cross-column case, one shift as
+// initiator shift in trade T1 and as counterparty shift in trade T2, cannot be expressed as a
+// constraint; the service prevents it under the shifts' FOR UPDATE row locks.
+model TradeRequest {
+  id                       String       @id @default(uuid())
+  organizationId           String       @map("organization_id")
+  organization             Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  initiatorMembershipId    String       @map("initiator_membership_id")
+  initiator                Membership   @relation("TradeInitiator", fields: [initiatorMembershipId], references: [id], onDelete: Restrict)
+  counterpartyMembershipId String       @map("counterparty_membership_id")
+  counterparty             Membership   @relation("TradeCounterparty", fields: [counterpartyMembershipId], references: [id], onDelete: Restrict)
+  /// The shift the initiator gives away (owned by the initiator at proposal time).
+  initiatorShiftId         String       @map("initiator_shift_id")
+  initiatorShift           Shift        @relation("TradeInitiatorShift", fields: [initiatorShiftId], references: [id], onDelete: Restrict)
+  /// The shift the initiator receives (owned by the counterparty at proposal time).
+  counterpartyShiftId      String       @map("counterparty_shift_id")
+  counterpartyShift        Shift        @relation("TradeCounterpartyShift", fields: [counterpartyShiftId], references: [id], onDelete: Restrict)
+  /// Shift versions both people consented to; a different version at approval = the shift changed.
+  initiatorShiftVersion    Int          @map("initiator_shift_version")
+  counterpartyShiftVersion Int          @map("counterparty_shift_version")
+  status                   TradeStatus  @default(PROPOSED)
+  expiresAt                DateTime     @map("expires_at") @db.Timestamptz(3)
+  initiatorConsentedAt     DateTime     @default(now()) @map("initiator_consented_at") @db.Timestamptz(3)
+  counterpartyConsentedAt  DateTime?    @map("counterparty_consented_at") @db.Timestamptz(3)
+  resolvedByMembershipId   String?      @map("resolved_by_membership_id")
+  resolvedBy               Membership?  @relation("TradeResolver", fields: [resolvedByMembershipId], references: [id], onDelete: Restrict)
+  resolvedAt               DateTime?    @map("resolved_at") @db.Timestamptz(3)
+  /// A code, never free text: DECLINED, WITHDRAWN, REJECTED, EXPIRED, SHIFT_CHANGED,
+  /// SHIFT_DELETED, MEMBER_DEACTIVATED, RECHECK_FAILED.
+  resolutionReason         String?      @map("resolution_reason")
+  version                  Int          @default(1)
+  createdAt                DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([organizationId, status])
+  @@index([initiatorMembershipId, status])
+  @@index([counterpartyMembershipId, status])
+  @@map("trade_requests")
 }
 
 // Only the SHA-256 hex of the token is stored (never the token itself).

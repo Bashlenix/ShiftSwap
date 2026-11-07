@@ -13,6 +13,8 @@ const NAMES: Required<NotificationNames> = {
   owner: 'Mia Berg',
   selected: 'Tom Klein',
   subject: 'Anna Roth',
+  initiator: 'Mia Berg',
+  counterparty: 'Tom Klein',
 };
 const n = (
   type: NotificationType,
@@ -236,5 +238,43 @@ describe('notificationText', () => {
         'Europe/Berlin',
       ),
     ).toBe(`A shift was offered: ${T}.`);
+  });
+
+  describe('trades', () => {
+    const G = 'Sun 25 Oct, 10:00–18:00';
+    const trade = {
+      incomingShiftStartAt: '2026-10-25T09:00:00Z',
+      incomingShiftEndAt: '2026-10-25T17:00:00Z',
+    };
+    it('names the proposer to the counterparty, with both shifts', () => {
+      expect(text('TRADE_PROPOSED', 'counterparty', NAMES, trade)).toBe(
+        `Mia Berg asks to exchange your shift ${T} for ${G}.`,
+      );
+      expect(text('TRADE_PROPOSED', 'counterparty', {}, trade)).toBe(
+        `A colleague asks to exchange your shift ${T} for ${G}.`,
+      );
+    });
+    it('tells both people the outcome and that they keep their shift on failure', () => {
+      expect(text('TRADE_APPROVED', 'initiator', NAMES, trade)).toBe(
+        `Exchange approved: you now work ${G} instead of ${T}.`,
+      );
+      expect(text('TRADE_REJECTED', 'counterparty', NAMES, trade)).toContain(
+        'You keep your shift.',
+      );
+      expect(text('TRADE_INVALIDATED', 'initiator', NAMES, trade)).toContain(
+        'You keep your shift.',
+      );
+      expect(text('TRADE_CANCELLED', 'counterparty', NAMES, trade)).toBe(
+        `Mia Berg withdrew the exchange of your shift ${T} for ${G}. You keep your shift.`,
+      );
+    });
+    it('asks managers to review an agreed exchange', () => {
+      expect(text('TRADE_ACCEPTED', 'manager', NAMES, trade)).toBe(
+        `Mia Berg and Tom Klein want to exchange shifts (${T} ↔ ${G}). Please review.`,
+      );
+    });
+    it('falls back without the incoming shift', () => {
+      expect(text('TRADE_PROPOSED', 'counterparty', NAMES)).toBe('You have a new notification.');
+    });
   });
 });
