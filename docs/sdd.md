@@ -960,7 +960,7 @@ With Render dropped, the course's dev / stage / live environments map to three C
 |  | Dev | Stage (CI) | Live / Demo |
 | --- | --- | --- | --- |
 | Runs on | Developer's Codespace (feature branch) or laptop with Docker | GitHub Actions runner, ephemeral | Professor's Codespace from `main`, prebuilt |
-| Started by | Opening the Codespace (same auto-start) | Every PR and every push to `main` | Opening the Codespace |
+| Started by | Opening the Codespace (same auto-start) | Every PR, plus a nightly run on `main` | Opening the Codespace |
 | Mode | Optional hot-reload override (`docker-compose.dev.yml`, proposal) | Production builds | Production builds |
 | Database | Codespace Postgres container | Throwaway Postgres container | Codespace Postgres container |
 | Data | Demo seed | Test fixtures + demo seed for E2E | Demo seed, refreshed on start (proposal, §40) |
@@ -987,7 +987,9 @@ Trunk-based: short-lived feature branches → PR into `main` with one approving 
 7. Playwright smoke E2E + axe against that stack, logging in with a seeded demo account
 8. `npm audit` (fail on critical), `gitleaks`
 
-**On push to `main`:** the same pipeline runs, then GitHub refreshes the Codespaces prebuild for `main`. A red pipeline on `main` is fixed before anything else, because it means the professor's Codespace may not start.
+A newer push to a PR cancels its older run.
+
+**On `main`:** the same pipeline runs nightly (and on demand via `workflow_dispatch`) instead of after every merge, because each merge was already gated by its PR run. GitHub refreshes the Codespaces prebuild for `main` on push as before. A red nightly run on `main` is fixed before anything else, because it means the professor's Codespace may not start.
 
 **Releases (optional):** tag `v*` for grading milestones; the professor can open a Codespace on that tag.
 
@@ -1239,7 +1241,7 @@ All records are status **Accepted** (agreed in the grilling session, 2026-10-23)
 | 19 | Modular monolith | Microservices; event-driven | Team size and semester scope | Single deployable scales vertically only |
 | 20 | Better Auth (library) email + password in own DB; seeded demo accounts in README (revised 2026-10-23, replaced Clerk) | Clerk; Auth0; hand-rolled auth; one-click demo personas | Works in a fresh Codespace with no secrets or fixed URL; passwords seedable; no hand-rolled crypto | No Google login; we operate auth tables ourselves |
 | 21 | GitHub Codespaces only: Dev Container + Compose auto-start, migrate, seed, open browser; prebuild on `main`; no public hosting (revised 2026-10-23, replaced Render) | Render (Frankfurt) stage + prod; Codespaces as an extra demo env; Azure; VPS | Professor starts the app with zero setup; no hosting cost or ops for the team | No public URL; depends on the viewer's Codespaces quota; weaker deployment story |
-| 22 | Trunk-based; PR CI gates incl. zero-setup Dev Container check and E2E | GitFlow; manual demo checks before grading | Proves on every change that the professor's Codespace will start | Slower CI (Dev Container build + E2E per PR) |
+| 22 | Trunk-based; PR CI gates incl. zero-setup Dev Container check and E2E | GitFlow; manual demo checks before grading | Proves on every PR (and nightly on `main`) that the professor's Codespace will start | Slower CI (Dev Container build + E2E per PR) |
 | 23 | Row locks for transitions; optimistic `version` for edits; unique constraints for idempotency | Serializable isolation; idempotency keys | Targeted and explainable | Lock order must be respected |
 | 24 | No cache / queue; indexes + batched queries | Redis; job queue | MVP scale does not need them | Revisit if p95 targets fail |
 | 25 | pino logs (IDs only), optional Sentry EU, health endpoints | Prometheus/Grafana; tracing | Low effort, enough signal | No tracing |
