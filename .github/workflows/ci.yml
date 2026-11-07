@@ -2,9 +2,15 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # main is checked nightly instead of on every merge: the PR run already gated the change.
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
+
+# A newer push to the same PR cancels the older, now pointless run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
