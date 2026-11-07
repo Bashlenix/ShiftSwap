@@ -195,6 +195,7 @@ describe('deactivate / reactivate members (FR-15, SDD §17)', () => {
       reposted: 3,
       unassigned: 4,
       withdrawnAcceptances: 1,
+      invalidatedTrades: 0,
     });
     const cancelledAudit = await ctx.prisma.auditLog.findFirstOrThrow({
       where: { organizationId: orgId, action: 'offer.cancelled', entityId: ga.offerId },

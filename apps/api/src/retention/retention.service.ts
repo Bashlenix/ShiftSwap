@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 export interface RetentionCounts {
   shifts: number;
+  trades: number;
   offers: number;
   acceptances: number;
   auditLogs: number;
@@ -43,6 +44,7 @@ export class RetentionService {
 
     const counts: RetentionCounts = {
       shifts: 0,
+      trades: 0,
       offers: 0,
       acceptances: 0,
       auditLogs: 0,
@@ -61,7 +63,9 @@ export class RetentionService {
       }
     };
 
-    // Shifts (soft-deleted or not) by end_at; acceptances → offers → shifts per batch.
+    // Shifts (soft-deleted or not) by end_at; trades → acceptances → offers → shifts per batch.
+    // A trade request referencing a purged shift on either side goes with it, whatever its
+    // status (its FKs are RESTRICT, so it would block the shift delete forever).
     await run(async () => {
       for (;;) {
         const batch = await this.prisma.shift.findMany({
@@ -74,12 +78,20 @@ export class RetentionService {
         const ids = batch.map((s) => s.id);
         // Counted only once the transaction has committed.
         const deleted = await this.prisma.$transaction(async (tx) => ({
+          trades: (
+            await tx.tradeRequest.deleteMany({
+              where: {
+                OR: [{ initiatorShiftId: { in: ids } }, { counterpartyShiftId: { in: ids } }],
+              },
+            })
+          ).count,
           acceptances: (
             await tx.acceptance.deleteMany({ where: { offer: { shiftId: { in: ids } } } })
           ).count,
           offers: (await tx.offer.deleteMany({ where: { shiftId: { in: ids } } })).count,
           shifts: (await tx.shift.deleteMany({ where: { id: { in: ids } } })).count,
         }));
+        counts.trades += deleted.trades;
         counts.acceptances += deleted.acceptances;
         counts.offers += deleted.offers;
         counts.shifts += deleted.shifts;

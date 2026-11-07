@@ -94,14 +94,20 @@ export interface TradeResolution {
     | 'trade.invalidated';
 }
 
+/** Who resolves a trade: an org and the acting member (null = the system). */
+export interface TradeActor {
+  orgId: string;
+  membershipId: string | null;
+}
+
 /**
- * Moves a locked trade to a terminal state (resolvedBy = the caller, version + 1) and audits it.
+ * Moves a locked trade to a terminal state (resolvedBy = the actor, version + 1) and audits it.
  * The caller has already checked the transition. Never touches shift assignments.
  */
 export async function resolveTrade(
   tx: Tx,
   audit: AuditService,
-  org: OrgContext,
+  org: TradeActor,
   trade: TradeRequest,
   r: TradeResolution,
   now: Date,

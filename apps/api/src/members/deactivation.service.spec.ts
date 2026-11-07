@@ -6,7 +6,13 @@ describe('DeactivationService', () => {
   it('runs the deactivation transaction with a 15 s timeout', async () => {
     const stop = new Error('stop');
     const prisma = { $transaction: jest.fn().mockRejectedValue(stop) };
-    const svc = new DeactivationService(prisma as never, {} as never, {} as never, {} as never);
+    const svc = new DeactivationService(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
     const org = { orgId: 'o1', membershipId: 'm1', accessLevel: 'ADMIN' } as OrgContext;
     await expect(svc.deactivate(org, 'm2')).rejects.toBe(stop);
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 15_000 });
@@ -26,6 +32,7 @@ describe('DeactivationService self check', () => {
       ]),
       offer: { findMany: jest.fn().mockResolvedValue([]) },
       shift: { findMany: jest.fn().mockResolvedValue([]) },
+      tradeRequest: { findMany: jest.fn().mockResolvedValue([]) },
       invite: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       membership: {
         findUniqueOrThrow: jest.fn().mockResolvedValue(target),
@@ -40,6 +47,7 @@ describe('DeactivationService self check', () => {
       audit as never,
       notifications as never,
       {} as never,
+      { invalidateForMember: jest.fn().mockResolvedValue(0) } as never,
     );
     return { svc, tx };
   }

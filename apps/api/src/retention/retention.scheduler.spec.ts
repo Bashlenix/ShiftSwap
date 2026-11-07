@@ -24,6 +24,7 @@ describe('RetentionScheduler', () => {
   it('purges with the current time and logs the counts', async () => {
     const counts = {
       shifts: 1,
+      trades: 7,
       offers: 2,
       acceptances: 3,
       auditLogs: 4,
@@ -47,6 +48,7 @@ describe('RetentionScheduler', () => {
   it('logs inner error names and partial counts for an aggregate failure, no messages', async () => {
     const counts = {
       shifts: 0,
+      trades: 0,
       offers: 0,
       acceptances: 0,
       auditLogs: 7,

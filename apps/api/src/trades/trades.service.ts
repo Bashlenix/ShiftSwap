@@ -13,7 +13,13 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { lockActiveTradesOf, lockMemberships, lockTrade } from './trade-locks';
+import {
+  activeTradesOfShiftsWhere,
+  activeTradeWhere,
+  lockActiveTradesOf,
+  lockMemberships,
+  lockTrade,
+} from './trade-locks';
 import {
   assertParty,
   assertVersion,
@@ -74,7 +80,7 @@ export class TradesService {
     if (scope === 'review') {
       if (!isManager(org)) throw forbidden('Insufficient access level');
       const rows = await this.prisma.tradeRequest.findMany({
-        where: { organizationId: org.orgId, status: { in: ACTIVE } },
+        where: activeTradeWhere(org.orgId),
         include: withNames,
         orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }],
       });
@@ -111,8 +117,8 @@ export class TradesService {
    * "My shift X for your shift Y". Lock order: active trades of both shifts -> open offers of
    * both shifts -> both shifts -> both memberships (each one statement, ascending id). New trades
    * are only created under the shift lock, so the active-trade re-read after the shift locks is
-   * authoritative; the open-offer re-read is best effort until offer creation also refuses
-   * shifts in an active trade (Task 7). The partial unique indexes are the last guard (P2002 ->
+   * authoritative; so is the open-offer re-read, because offer creation also refuses shifts in
+   * an active trade under the shift lock. The partial unique indexes are the last guard (P2002 ->
    * TRADE_CONFLICT). `created` tells the controller 201 vs 200 (replay).
    */
   async propose(
@@ -149,11 +155,7 @@ export class TradesService {
       if (now >= expiresAt) throw expired();
 
       const active = await tx.tradeRequest.findMany({
-        where: {
-          organizationId: org.orgId,
-          status: { in: ACTIVE },
-          OR: [{ initiatorShiftId: { in: shiftIds } }, { counterpartyShiftId: { in: shiftIds } }],
-        },
+        where: activeTradesOfShiftsWhere(org.orgId, shiftIds),
         select: {
           id: true,
           initiatorShiftId: true,

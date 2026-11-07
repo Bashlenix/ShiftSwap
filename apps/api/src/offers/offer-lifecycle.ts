@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import type { Prisma } from '../generated/prisma/client';
+import type { ShiftChange } from '../shifts/shift-change';
 import { NotificationsService } from '../notifications/notifications.service';
 import { lockOffer } from './offer-locks';
 import { assertAcceptanceTransition, assertOfferTransition } from './offer-state';
@@ -8,12 +9,6 @@ import { offerAudit } from './offer-views';
 import { offerPayload } from './offer-notifications';
 
 type Tx = Prisma.TransactionClient;
-
-export interface ShiftChange {
-  timesOrSkillsChanged: boolean;
-  assigneeChanged: boolean;
-  newStartAt: Date;
-}
 
 /** PENDING -> NOT_SELECTED for every acceptance of the offer; returns the affected rows. */
 export async function closePendingRows(

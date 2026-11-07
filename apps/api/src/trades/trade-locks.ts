@@ -18,6 +18,79 @@ async function loadLocked(tx: Tx, ids: string[]): Promise<TradeRequest[]> {
   return tx.tradeRequest.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } });
 }
 
+/** Org-scoped where-clause for active trades; spread it and add the shift or member filter. */
+export function activeTradeWhere(orgId: string) {
+  return { organizationId: orgId, status: { in: ACTIVE } } satisfies Prisma.TradeRequestWhereInput;
+}
+
+/** Active trades touching any of the shifts, on either side. */
+export function activeTradesOfShiftsWhere(
+  orgId: string,
+  shiftIds: string[],
+): Prisma.TradeRequestWhereInput {
+  return {
+    ...activeTradeWhere(orgId),
+    OR: [{ initiatorShiftId: { in: shiftIds } }, { counterpartyShiftId: { in: shiftIds } }],
+  };
+}
+
+/** Active trades where the member is initiator or counterparty. */
+export function activeTradesOfMemberWhere(
+  orgId: string,
+  membershipId: string,
+): Prisma.TradeRequestWhereInput {
+  return {
+    ...activeTradeWhere(orgId),
+    OR: [{ initiatorMembershipId: membershipId }, { counterpartyMembershipId: membershipId }],
+  };
+}
+
+/** Plain (unlocked) read: ids of the active trades touching any of the shifts, ascending. */
+export async function activeTradeIdsOf(
+  tx: Tx,
+  orgId: string,
+  shiftIds: string[],
+): Promise<string[]> {
+  const ids = [...new Set(shiftIds)];
+  if (ids.length === 0) return [];
+  const rows = await tx.tradeRequest.findMany({
+    where: activeTradesOfShiftsWhere(orgId, ids),
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+  return rows.map((r) => r.id);
+}
+
+/** Plain (unlocked) read: ids of the member's active trades, ascending. */
+export async function activeTradeIdsOfMember(
+  tx: Tx,
+  orgId: string,
+  membershipId: string,
+): Promise<string[]> {
+  const rows = await tx.tradeRequest.findMany({
+    where: activeTradesOfMemberWhere(orgId, membershipId),
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+  return rows.map((r) => r.id);
+}
+
+/**
+ * After the shift locks: true when every active trade of the shifts is one the caller locked
+ * with `lockActiveTradesOf`. New trades are only proposed under the shift lock, so once the
+ * caller holds the shifts the set cannot grow; false means one was proposed in between and the
+ * caller retries.
+ */
+export async function activeTradesUnchanged(
+  tx: Tx,
+  orgId: string,
+  shiftIds: string[],
+  lockedIds: readonly string[],
+): Promise<boolean> {
+  const current = await activeTradeIdsOf(tx, orgId, shiftIds);
+  return current.every((id) => lockedIds.includes(id));
+}
+
 /** Locks one trade and returns its fresh row; a missing or foreign-org id is NOT_FOUND. */
 export async function lockTrade(tx: Tx, orgId: string, tradeId: string): Promise<TradeRequest> {
   const locked = await tx.$queryRaw<{ id: string }[]>`
