@@ -5,7 +5,7 @@ import type { OrgContext } from '../tenancy/org-context.decorator';
 import { preferenceForShift } from './preference';
 import type { Preference } from './ranking';
 import { durationMin, weekWindow } from './time';
-import type { EligibilityContext, TargetShift } from './types';
+import type { EligibilityContext, Interval, TargetShift } from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SWAP_HISTORY_MS = 30 * DAY_MS;
@@ -15,6 +15,8 @@ export interface LoadedCandidate {
   swapsLast30Days: number;
   weeklyMinutes: number;
   preference: Preference;
+  /** Stored weekly preference rows, so callers can run preferenceForShift for shifts other than the target. */
+  preferences: PreferenceEntry[];
 }
 
 interface MemberRow {
@@ -55,16 +57,28 @@ export class EligibilityLoader {
   /**
    * Everything checkEligibility and ranking need, for many members, in exactly 4 queries.
    * Omitted `membershipIds` = all ACTIVE memberships of the org.
+   * `opts.window` = "the shifts I will check fall in this interval". Existing shifts and
+   * unavailability are loaded from min(default from, weekStart(window.start) - 1 day) to
+   * max(default to, weekEnd(window.end) + 1 day), so the target's week and every week the window
+   * touches (plus 1 day each side, for rest/daily rules) are always covered; callers need no padding.
+   * weeklyMinutes and preference stay scoped to the target shift.
    */
   async load(
     db: Db,
     org: OrgContext,
     shift: TargetShift,
     membershipIds?: string[],
+    opts?: { window?: Interval },
   ): Promise<Map<string, LoadedCandidate>> {
     const week = weekWindow(shift.startAt, org.timezone);
-    const from = new Date(week.startAt.getTime() - DAY_MS);
-    const to = new Date(week.endAt.getTime() + DAY_MS);
+    let from = new Date(week.startAt.getTime() - DAY_MS);
+    let to = new Date(week.endAt.getTime() + DAY_MS);
+    if (opts?.window) {
+      const wFrom = weekWindow(opts.window.startAt, org.timezone).startAt.getTime() - DAY_MS;
+      const wTo = weekWindow(opts.window.endAt, org.timezone).endAt.getTime() + DAY_MS;
+      from = new Date(Math.min(from.getTime(), wFrom));
+      to = new Date(Math.max(to.getTime(), wTo));
+    }
     const since = new Date(Date.now() - SWAP_HISTORY_MS);
     // One raw query: Prisma's include would add a second query for skills (the join strategy
     // needs a schema preview feature), and the "4 queries" budget is part of the contract.
@@ -151,6 +165,7 @@ export class EligibilityLoader {
         swapsLast30Days: swapsBy.get(m.id) ?? 0,
         weeklyMinutes,
         preference: preferenceForShift(m.preferences, shift, org.timezone),
+        preferences: m.preferences,
       });
     }
     return result;

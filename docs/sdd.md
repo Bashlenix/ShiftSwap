@@ -472,7 +472,7 @@ interface EligibilityContext {
   org: { timezone: string; defaultWeeklyLimitMin: number; minRestMin: number; maxDailyMin: number };
   candidate: { id: string; status: 'ACTIVE' | 'DEACTIVATED'; hasLogin: boolean;
                skillIds: string[]; weeklyLimitMin: number | null };
-  candidateShifts: Shift[];            // window: shift week ± 1 day
+  candidateShifts: Shift[];            // window: shift week ± 1 day (loader may widen it for trades: every week a checked-shift interval touches, ± 1 day)
   unavailability: { startAt: Date; endAt: Date }[];
 }
 
