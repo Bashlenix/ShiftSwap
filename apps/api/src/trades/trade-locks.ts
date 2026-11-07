@@ -72,3 +72,22 @@ export async function lockActiveTradesOfMember(
     locked.map((r) => r.id),
   );
 }
+
+/**
+ * Locks the given memberships in ONE statement, ascending id (last in the global order).
+ * NO KEY UPDATE, like `lockMembership`: it still serialises writers but does not block the
+ * FOR KEY SHARE that notification inserts take on recipient rows.
+ */
+export async function lockMemberships(
+  tx: Tx,
+  orgId: string,
+  membershipIds: string[],
+): Promise<string[]> {
+  const ids = [...new Set(membershipIds)];
+  if (ids.length === 0) return [];
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "memberships"
+     WHERE organization_id = ${orgId} AND id = ANY(${ids}::text[])
+     ORDER BY id FOR NO KEY UPDATE`;
+  return rows.map((r) => r.id);
+}

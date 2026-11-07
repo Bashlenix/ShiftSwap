@@ -62,6 +62,26 @@ describe('ErrorFilter', () => {
     expect(body.error.code).toBe('OFFER_ALREADY_OPEN');
   });
 
+  it('maps a P2002 on an active-trade index to 409 TRADE_CONFLICT', () => {
+    for (const index of [
+      'trade_requests_one_active_initiator_shift',
+      'trade_requests_one_active_counterparty_shift',
+    ]) {
+      const e = Object.assign(new Error('Unique constraint failed'), {
+        code: 'P2002',
+        meta: {
+          driverAdapterError: {
+            cause: { kind: 'UniqueConstraintViolation', constraint: { index } },
+          },
+          modelName: 'TradeRequest',
+        },
+      });
+      const { status, body } = run(e);
+      expect(status).toBe(409);
+      expect(body.error.code).toBe('TRADE_CONFLICT');
+    }
+  });
+
   it('does not map other unique violations', () => {
     const e = Object.assign(new Error('x'), {
       code: 'P2002',
