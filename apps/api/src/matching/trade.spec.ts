@@ -162,7 +162,7 @@ describe('checkTrade', () => {
     // Anna gives X (Fri 13 Nov, week A), gets Y (Mon 16 Nov, week B); Ben the reverse.
     const XA = sh('X', '2026-11-13T17:00', '2026-11-13T23:00'); // 360 min, week A
     const YB = sh('Y', '2026-11-16T09:00', '2026-11-16T15:00'); // 360 min, week B
-    const annaA = sh('AA', '2026-11-10T09:00', '2026-11-10T13:00'); // 240, week A
+    const annaA = sh('AA', '2026-11-10T09:00', '2026-11-10T15:00'); // 360, week A
     const annaB = sh('AB', '2026-11-18T09:00', '2026-11-18T13:00'); // 240, week B
     const benA = sh('BA', '2026-11-11T09:00', '2026-11-11T13:00'); // 240, week A
     const benB = sh('BB', '2026-11-19T09:00', '2026-11-19T13:00'); // 240, week B
@@ -179,6 +179,7 @@ describe('checkTrade', () => {
     });
 
     // Anna week B: incoming 360 + AB 240 = 600 (X outgoing, removed) <= 600.
+    // (If her outgoing X's week A were counted instead: incoming Y 360 + AA 360 = 720 > 600, so this pins the week.)
     // Ben week A: incoming 360 + BA 240 = 600 (Y outgoing, removed) <= 600.
     expect(checkTrade(anna([XA, annaA, annaB]), ben([YB, benA, benB]))).toEqual({
       initiator: { eligible: true, failedRules: [] },
@@ -193,12 +194,22 @@ describe('checkTrade', () => {
       counterparty: { eligible: false, failedRules: ['WEEKLY_LIMIT'] },
       ready: false,
     });
+
+    // Initiator side: Anna also works Thu 19 Nov 09:00–13:00 (240, week B):
+    // 360 + AB 240 + 240 = 840 > 600. Ben stays clean (week A: 360 + 240 = 600).
+    const annaExtraB = sh('AC', '2026-11-19T09:00', '2026-11-19T13:00');
+    expect(checkTrade(anna([XA, annaA, annaB, annaExtraB]), ben([YB, benA, benB]))).toEqual({
+      initiator: { eligible: false, failedRules: ['WEEKLY_LIMIT'] },
+      counterparty: { eligible: true, failedRules: [] },
+      ready: false,
+    });
   });
 
   it('MIN_REST when a kept shift ends less than minRestMin before the incoming shift', () => {
-    // Kept night Fri 22:00–Sat 08:00 overlaps X, fine as X is outgoing and removed.
-    // Incoming Y starts Sat 17:00: gap 08:00–17:00 = 540 min < 660.
-    const night = sh('N', '2026-11-13T22:00', '2026-11-14T08:00');
+    // Kept night Fri 23:00–Sat 07:00 is back-to-back with X (X is outgoing and removed anyway).
+    // Incoming Y starts Sat 17:00: gap 07:00–17:00 = 600 min < 660.
+    // N starts Friday, so Saturday's daily total is just Y (360 min).
+    const night = sh('N', '2026-11-13T23:00', '2026-11-14T07:00');
     expect(checkTradeSide(annaSide({}, [X, night])).failedRules).toEqual(['MIN_REST']);
   });
 
