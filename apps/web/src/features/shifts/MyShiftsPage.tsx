@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CalendarCheck } from 'lucide-react';
 import type { OfferSummaryDto, ShiftDto } from '@shiftswap/shared';
 import { useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { Feedback } from '../../components/Feedback';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/ui/button';
@@ -20,6 +21,8 @@ import { formatShiftTime } from '../../lib/format';
 import { orgApi, useOrg } from '../org/useOrg';
 import { useOfferMutation } from '../org/useOfferMutation';
 import { useSkillNames } from '../org/useSkillNames';
+import { activeTradeByShift, useMyTrades } from '../trades/useTrades';
+import { ExchangeDialog } from '../trades/ExchangeDialog';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Table action buttons may wrap to two lines on phones; let them grow past 44px. */
@@ -32,6 +35,11 @@ export function MyShiftsPage() {
   const feedbackRef = useRef<HTMLDivElement>(null);
   const focusFeedback = useRef(false);
   const [confirming, setConfirming] = useState<ShiftDto | null>(null);
+  const [exchanging, setExchanging] = useState<ShiftDto | null>(null);
+  const [tradeNotice, setTradeNotice] = useState<string | null>(null);
+  const trades = useMyTrades();
+  // Until trades are known, Exchange stays hidden: never offer a shift that may already be held.
+  const heldByTrade = trades.data ? activeTradeByShift(trades.data) : null;
   // Fixed per mount so the query key stays stable across renders.
   const [range] = useState(() => {
     const now = Date.now();
@@ -62,6 +70,7 @@ export function MyShiftsPage() {
   function offer(shift: ShiftDto) {
     focusFeedback.current = true;
     setConfirming(null);
+    setTradeNotice(null);
     mutation.mutate({
       method: 'POST',
       path: orgApi(org, '/offers'),
@@ -78,7 +87,12 @@ export function MyShiftsPage() {
           title="My shifts"
           description="Your shifts for the next 14 days."
         />
-        <Feedback error={error} notice={notice} containerRef={feedbackRef} collapse />
+        <Feedback
+          error={error}
+          notice={tradeNotice ?? notice}
+          containerRef={feedbackRef}
+          collapse
+        />
         {shifts.isPending && <p>Loading…</p>}
         {shifts.isError && <p role="alert">Could not load your shifts. Please try again.</p>}
         {shifts.data?.length === 0 && (
@@ -99,10 +113,17 @@ export function MyShiftsPage() {
             <tbody>
               {shifts.data.map((s) => {
                 const own = openGiveAway(s.id);
-                const canOffer =
+                const tradeId = heldByTrade?.get(s.id);
+                const beforeLeadTime =
+                  Date.now() < Date.parse(s.startAt) - org.offerLeadTimeMin * 60_000;
+                // A shift held by an exchange can be neither offered nor exchanged again.
+                const canOffer = s.openOfferId === null && !own && !tradeId && beforeLeadTime;
+                const canExchange =
                   s.openOfferId === null &&
                   !own &&
-                  Date.now() < Date.parse(s.startAt) - org.offerLeadTimeMin * 60_000;
+                  heldByTrade !== null &&
+                  !tradeId &&
+                  beforeLeadTime;
                 return (
                   <TR key={s.id}>
                     <TH scope="row">{formatShiftTime(s.startAt, s.endAt, org.timezone)}</TH>
@@ -115,6 +136,24 @@ export function MyShiftsPage() {
                         >
                           Offer this shift
                         </Button>
+                      )}
+                      {canExchange && (
+                        <Button
+                          className={ACTION_BUTTON}
+                          variant="outline"
+                          disabled={mutation.isPending}
+                          onClick={() => setExchanging(s)}
+                        >
+                          Exchange
+                        </Button>
+                      )}
+                      {tradeId && (
+                        <Link
+                          to={`/orgs/${org.organizationId}/me/trades/${tradeId}`}
+                          className="inline-flex min-h-11 items-center font-medium text-brand-strong underline underline-offset-2"
+                        >
+                          In an exchange
+                        </Link>
                       )}
                       {own && (
                         <Button
@@ -211,6 +250,23 @@ export function MyShiftsPage() {
           </Table>
         )}
       </section>
+
+      <ExchangeDialog
+        shift={exchanging}
+        onClose={() => setExchanging(null)}
+        onProposed={(text) => {
+          focusFeedback.current = true;
+          setTradeNotice(text);
+          setExchanging(null);
+        }}
+        onCloseAutoFocus={(e) => {
+          if (focusFeedback.current) {
+            e.preventDefault();
+            feedbackRef.current?.focus();
+            focusFeedback.current = false;
+          }
+        }}
+      />
 
       <Dialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
         <DialogContent

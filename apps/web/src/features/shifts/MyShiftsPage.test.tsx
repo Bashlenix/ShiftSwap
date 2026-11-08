@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithOrg, TEST_ORG } from '../../test-utils';
 import { MyShiftsPage } from './MyShiftsPage';
+import { incoming, trade, tradeShift } from '../trades/test-fixtures';
 
 const apiFetch = vi.hoisted(() => vi.fn());
 const apiSend = vi.hoisted(() => vi.fn());
@@ -41,10 +42,11 @@ const offerFor = (s: ReturnType<typeof shift>, extra: object = {}) => ({
   ...extra,
 });
 
-function setup(shifts: unknown[], offers: unknown[] = []) {
+function setup(shifts: unknown[], offers: unknown[] = [], trades: unknown[] = []) {
   apiFetch.mockImplementation((path: string) => {
     if (path.includes('/shifts')) return Promise.resolve(shifts);
     if (path.includes('/offers')) return Promise.resolve(offers);
+    if (path.includes('/trades?')) return Promise.resolve(trades);
     if (path.includes('/skills')) return Promise.resolve([{ id: 'sk1', name: 'Barista' }]);
     return Promise.reject(new Error('unexpected ' + path));
   });
@@ -211,5 +213,76 @@ describe('MyShiftsPage', () => {
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }),
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('This shift is already offered.');
+  });
+
+  describe('Exchange', () => {
+    it('shows Exchange on a future shift and opens the dialog', async () => {
+      setup([shift('s1', 48)]);
+      renderWithOrg(<MyShiftsPage />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Exchange' }));
+      expect(await screen.findByRole('dialog', { name: /exchange/i })).toBeVisible();
+    });
+
+    it('hides Exchange for a shift that is in an active trade', async () => {
+      const t = trade({
+        initiatorShift: tradeShift('s1', 48),
+        counterpartyShift: tradeShift('s99', 72),
+      });
+      setup([shift('s1', 48), shift('s2', 72)], [], [t]);
+      renderWithOrg(<MyShiftsPage />);
+      await screen.findAllByText('Front');
+      await waitFor(() =>
+        expect(screen.getAllByRole('button', { name: 'Exchange' })).toHaveLength(1),
+      );
+    });
+
+    it('hides Exchange for a shift in an active trade where I am the counterparty', async () => {
+      const t = incoming({ counterpartyShift: tradeShift('s1', 48) });
+      setup([shift('s1', 48)], [], [t]);
+      renderWithOrg(<MyShiftsPage />);
+      await screen.findByText('Barista');
+      await waitFor(() =>
+        expect(apiFetch.mock.calls.some((c) => String(c[0]).includes('/trades'))).toBe(true),
+      );
+      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
+    });
+
+    it('hides Exchange for a shift with an open offer or already started', async () => {
+      const s = shift('s1', 48, { openOfferId: 'of-s1' });
+      setup([s, shift('s2', -1)], [offerFor(s)]);
+      renderWithOrg(<MyShiftsPage />);
+      await screen.findAllByText('Front');
+      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
+    });
+
+    it('hides Exchange inside the org lead-time window', async () => {
+      setup([shift('s1', 3), shift('s2', 5, { location: 'Bar' })]);
+      renderWithOrg(<MyShiftsPage />, { ...TEST_ORG, offerLeadTimeMin: 240 });
+      await screen.findByText('Bar');
+      await waitFor(() =>
+        expect(screen.getAllByRole('button', { name: 'Exchange' })).toHaveLength(1),
+      );
+    });
+
+    it('hides Offer and links "In an exchange" when the shift is held by a trade', async () => {
+      const t = incoming({ id: 't7', counterpartyShift: tradeShift('s1', 48) });
+      setup([shift('s1', 48)], [], [t]);
+      renderWithOrg(<MyShiftsPage />);
+      const link = await screen.findByRole('link', { name: 'In an exchange' });
+      expect(link).toHaveAttribute('href', '/orgs/org-1/me/trades/t7');
+      expect(screen.queryByRole('button', { name: 'Offer this shift' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
+    });
+
+    it('does not offer Exchange while trades could not be loaded', async () => {
+      setup([shift('s1', 48)]);
+      const base = apiFetch.getMockImplementation()!;
+      apiFetch.mockImplementation((p: string) =>
+        p.includes('/trades?') ? Promise.reject(new Error('x')) : base(p),
+      );
+      renderWithOrg(<MyShiftsPage />);
+      await screen.findByText('Barista');
+      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
+    });
   });
 });

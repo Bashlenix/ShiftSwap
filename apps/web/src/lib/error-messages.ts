@@ -29,6 +29,12 @@ export function errorMessage(
       return 'The server is busy. Please try again.';
     case 'VERSION_CONFLICT':
       return 'This was changed by someone else. The page has been refreshed.';
+    case 'TRADE_CONFLICT':
+      return 'This exchange changed or is no longer available. The page has been refreshed. Nothing was swapped.';
+    case 'TRADE_INELIGIBLE':
+      return 'This exchange no longer works with the scheduling rules. Nothing was swapped.';
+    case 'TRADE_EXPIRED':
+      return 'This exchange request has expired. Nothing was swapped.';
     case 'OFFER_ALREADY_OPEN':
       return 'This shift is already offered.';
     case 'SELF_APPROVAL_FORBIDDEN':

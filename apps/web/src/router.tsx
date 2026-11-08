@@ -17,6 +17,8 @@ import { OrgLayout } from './features/org/OrgLayout';
 import { OrgPickerPage } from './features/orgs/OrgPickerPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { MyShiftsPage } from './features/shifts/MyShiftsPage';
+import { MyTradesPage } from './features/trades/MyTradesPage';
+import { TradeDetailPage } from './features/trades/TradeDetailPage';
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -34,6 +36,8 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="me/shifts" replace /> },
           { path: 'me/shifts', element: <MyShiftsPage /> },
+          { path: 'me/trades', element: <MyTradesPage /> },
+          { path: 'me/trades/:tradeId', element: <TradeDetailPage /> },
           { path: 'offers', element: <OpenOffersPage /> },
           { path: 'offers/:offerId', element: <OpenOffersPage /> },
           { path: 'me/availability', element: <AvailabilityPage /> },

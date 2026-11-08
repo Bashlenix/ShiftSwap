@@ -90,6 +90,27 @@ describe('NotificationsPage', () => {
     expect(within(lis[3]).getByRole('link')).toHaveAccessibleName('View offer');
   });
 
+  it('links a trade notification to that exchange', async () => {
+    const n = item('t', {
+      type: 'TRADE_PROPOSED',
+      payload: {
+        tradeId: 'tr1',
+        shiftStartAt: '2026-10-24T08:00:00Z',
+        shiftEndAt: '2026-10-24T16:00:00Z',
+        incomingShiftStartAt: '2026-10-25T08:00:00Z',
+        incomingShiftEndAt: '2026-10-25T16:00:00Z',
+        role: 'counterparty',
+      },
+    });
+    apiFetch.mockResolvedValue({ items: [n], nextCursor: null });
+    renderWithOrg(<NotificationsPage />);
+    const [li] = await screen.findAllByRole('listitem');
+    expect(within(li).getByRole('link', { name: 'My trades' })).toHaveAttribute(
+      'href',
+      '/orgs/org-1/me/trades/tr1',
+    );
+  });
+
   it('shows no link when the target is the notifications page itself', async () => {
     apiFetch.mockResolvedValue({
       items: [item('h', { type: 'MEMBER_DEACTIVATED', payload: {} })],

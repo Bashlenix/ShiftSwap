@@ -32,6 +32,7 @@ export function useOfferMutation<T = unknown>(successNotice: string | null = nul
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['offers'] }),
         queryClient.invalidateQueries({ queryKey: ['shifts'] }),
+        queryClient.invalidateQueries({ queryKey: ['trades'] }),
       ]);
     },
   });

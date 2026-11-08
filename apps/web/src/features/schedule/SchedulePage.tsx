@@ -116,6 +116,7 @@ function ScheduleGrid() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['shifts'] }),
         queryClient.invalidateQueries({ queryKey: ['offers'] }),
+        queryClient.invalidateQueries({ queryKey: ['trades'] }),
       ]);
       setMoving(false);
     }

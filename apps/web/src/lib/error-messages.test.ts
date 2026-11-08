@@ -17,6 +17,14 @@ describe('errorMessage', () => {
   });
 
   it.each([
+    ['TRADE_CONFLICT', /changed or is no longer available/],
+    ['TRADE_INELIGIBLE', /no longer works/],
+    ['TRADE_EXPIRED', /has expired/],
+  ] as const)('maps %s to trade copy', (code, re) => {
+    expect(errorMessage(new ApiError(409, { error: { code, message: 'x' } }))).toMatch(re);
+  });
+
+  it.each([
     ['OFFER_ALREADY_FILLED', 'Someone else claimed this shift first.'],
     ['OFFER_EXPIRED', 'This offer has expired.'],
     ['VERSION_CONFLICT', 'This was changed by someone else. The page has been refreshed.'],
