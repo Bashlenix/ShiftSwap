@@ -1,6 +1,7 @@
 import type { TradeDto, TradeOptionDto, TradeShiftDto } from '@shiftswap/shared';
 
-const hours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+/** ISO instant `h` hours from now (negative = past). */
+export const hours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 
 export const tradeShift = (id: string, startH: number, extra: Partial<TradeShiftDto> = {}) => ({
   id,

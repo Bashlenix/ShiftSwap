@@ -117,6 +117,19 @@ describe('MyTradesPage', () => {
     await waitFor(() => expect(apiFetch.mock.calls.length).toBeGreaterThan(1));
   });
 
+  it('says the exchange was already handled on INVALID_TRANSITION and refetches', async () => {
+    setup([incoming()]);
+    apiSend.mockRejectedValue(
+      new ApiError(409, { error: { code: 'INVALID_TRANSITION', message: 'x' } }),
+    );
+    renderWithOrg(<MyTradesPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept exchange with Ben' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This exchange was already handled. The page has been refreshed.',
+    );
+    await waitFor(() => expect(apiFetch.mock.calls.length).toBeGreaterThan(1));
+  });
+
   it('shows the empty state', async () => {
     setup([]);
     renderWithOrg(<MyTradesPage />);

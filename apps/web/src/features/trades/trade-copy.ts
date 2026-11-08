@@ -30,6 +30,11 @@ const INVALIDATED_REASONS: Partial<Record<TradeResolutionReason, string>> = {
 /** Unknown or missing reason: say nothing we cannot back up. */
 const INVALIDATED_FALLBACK = 'This exchange was closed.';
 
+/** Both people, initiator first: `Ana and Ben`. */
+export function partiesLabel(t: TradeDto): string {
+  return `${t.initiatorName} and ${t.counterpartyName}`;
+}
+
 /** The colleague on the other side of the trade, from `membershipId`'s point of view. */
 export function otherParty(t: TradeDto, membershipId: string): string {
   return t.initiatorMembershipId === membershipId ? t.counterpartyName : t.initiatorName;

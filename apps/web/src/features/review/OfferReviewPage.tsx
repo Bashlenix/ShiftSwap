@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ClipboardCheck } from 'lucide-react';
-import type { MemberDto, OfferSummaryDto } from '@shiftswap/shared';
+import type { MemberDto } from '@shiftswap/shared';
 import { Link, useParams } from 'react-router';
 import { StatusBadge } from '../../components/StatusBadge';
 import { EmptyState } from '../../components/ui/empty-state';
@@ -10,6 +10,8 @@ import { apiFetch } from '../../lib/api';
 import { formatShiftTime } from '../../lib/format';
 import { orgApi, useOrg } from '../org/useOrg';
 import { OfferReviewDetail } from './OfferReviewDetail';
+import { TradeReviewSection } from './TradeReviewSection';
+import { useReviewOffers } from './useReviewOffers';
 
 export function OfferReviewPage() {
   const org = useOrg();
@@ -20,10 +22,7 @@ export function OfferReviewPage() {
 function ReviewList() {
   const org = useOrg();
   const { offerId } = useParams();
-  const offers = useQuery({
-    queryKey: ['offers', org.organizationId, 'review'],
-    queryFn: () => apiFetch<OfferSummaryDto[]>(orgApi(org, '/offers?scope=review')),
-  });
+  const offers = useReviewOffers();
   const members = useQuery({
     queryKey: ['members', org.organizationId],
     queryFn: () => apiFetch<MemberDto[]>(orgApi(org, '/members')),
@@ -33,12 +32,15 @@ function ReviewList() {
 
   return (
     <div className="flex flex-col gap-8">
+      <PageHeader
+        title="Review"
+        description="Exchanges and offers waiting for a decision. Nothing is approved automatically. The hour and rest rules are company policy, not legal compliance."
+      />
+      <TradeReviewSection />
       <section aria-labelledby="review-heading" className="flex flex-col gap-4">
-        <PageHeader
-          id="review-heading"
-          title="Offer review"
-          description="Offers with people waiting for a decision. The hour and rest rules are company policy, not legal compliance."
-        />
+        <h2 id="review-heading" className="text-lg font-semibold tracking-tight">
+          Open offers
+        </h2>
         {offers.isPending && <p>Loading…</p>}
         {offers.isError && <p role="alert">Could not load offers. Please try again.</p>}
         {offers.data?.length === 0 && (

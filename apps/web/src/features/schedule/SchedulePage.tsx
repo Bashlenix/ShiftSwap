@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  RULE_LABELS,
   type MemberDto,
   type ShiftDto,
   type ShiftWriteResponse,
@@ -14,7 +13,7 @@ import { Button } from '../../components/ui/button';
 import { PageHeader } from '../../components/ui/page-header';
 import { Table, TableCaption, TD, TH, THead, TR } from '../../components/ui/table';
 import { apiFetch, apiSend } from '../../lib/api';
-import { errorMessage } from '../../lib/error-messages';
+import { errorMessage, ruleLabels } from '../../lib/error-messages';
 import { cn } from '../../lib/utils';
 import { orgApi, useOrg } from '../org/useOrg';
 import { useSkillNames } from '../org/useSkillNames';
@@ -105,7 +104,7 @@ function ScheduleGrid() {
       });
       setNotice(
         saved.warnings.length > 0
-          ? `Shift moved. Heads-up: ${saved.warnings.map((w) => RULE_LABELS[w] ?? w).join(', ')} (company policy check)`
+          ? `Shift moved. Heads-up: ${ruleLabels(saved.warnings)} (company policy check)`
           : 'Shift moved.',
       );
     } catch (err) {
