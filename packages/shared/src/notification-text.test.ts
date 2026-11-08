@@ -241,6 +241,7 @@ describe('notificationText', () => {
   });
 
   describe('trades', () => {
+    const FB = 'You have a new notification.';
     const G = 'Sun 25 Oct, 10:00–18:00';
     const trade = {
       incomingShiftStartAt: '2026-10-25T09:00:00Z',
@@ -306,8 +307,40 @@ describe('notificationText', () => {
         `A shift exchange waiting for review (${T} ↔ ${G}) was withdrawn. Nothing was swapped.`,
       );
     });
+    it('tells the initiator about consent and refusal, named or not', () => {
+      expect(text('TRADE_ACCEPTED', 'initiator', NAMES, trade)).toBe(
+        `Tom Klein agreed to exchange your shift ${T} for ${G}. A manager decides next.`,
+      );
+      expect(text('TRADE_ACCEPTED', 'initiator', {}, trade)).toBe(
+        `Your colleague agreed to exchange your shift ${T} for ${G}. A manager decides next.`,
+      );
+      expect(text('TRADE_DECLINED', 'initiator', NAMES, trade)).toBe(
+        `Tom Klein declined to exchange your shift ${T} for ${G}. You keep your shift.`,
+      );
+      expect(text('TRADE_DECLINED', 'initiator', {}, trade)).toBe(
+        `Your exchange request (${T} for ${G}) was declined. You keep your shift.`,
+      );
+    });
+    it('tells both people about withdrawal and expiry, and managers about ended reviews', () => {
+      expect(text('TRADE_CANCELLED', 'counterparty', {}, trade)).toBe(
+        `The exchange of your shift ${T} for ${G} was withdrawn. You keep your shift.`,
+      );
+      expect(text('TRADE_EXPIRED', 'initiator', NAMES, trade)).toBe(
+        `The exchange of your shift ${T} for ${G} expired. You keep your shift.`,
+      );
+      expect(text('TRADE_EXPIRED', 'manager', NAMES, trade)).toBe(
+        `A shift exchange waiting for review (${T} ↔ ${G}) expired.`,
+      );
+      expect(text('TRADE_CANCELLED', 'manager', NAMES, trade)).toBe(
+        `A shift exchange waiting for review (${T} ↔ ${G}) was withdrawn.`,
+      );
+    });
+    it('falls back for an unknown role or a type without trade copy', () => {
+      expect(text('TRADE_PROPOSED', 'stranger' as never, NAMES, trade)).toBe(FB);
+      expect(text('TRADE_PROPOSED', 'manager', NAMES, trade)).toBe(FB);
+    });
     it('falls back without the incoming shift', () => {
-      expect(text('TRADE_PROPOSED', 'counterparty', NAMES)).toBe('You have a new notification.');
+      expect(text('TRADE_PROPOSED', 'counterparty', NAMES)).toBe(FB);
     });
   });
 });
