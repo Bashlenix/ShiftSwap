@@ -23,7 +23,7 @@ const myShift = {
 };
 
 /** The name carries the shift time, so options from the same person stay distinguishable. */
-const PROPOSE_BEN = /^Propose exchange with Ben, .*\d{2}:\d{2}–\d{2}:\d{2}$/;
+const PROPOSE_BEN = /^Propose exchange with Ben, .*\d{2}:\d{2}–\d{2}:\d{2}( \(\+1\))?$/;
 
 function open(onDone = vi.fn(), onClose = vi.fn()) {
   renderWithOrg(<ExchangeDialog shift={myShift} onClose={onClose} onProposed={onDone} />);
