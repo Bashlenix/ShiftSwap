@@ -54,6 +54,25 @@ export function assertParty(org: OrgContext, trade: TradeRequest, party: Party):
   }
 }
 
+/** The trade expires lead time before the earliest of the shifts it moves. */
+export const tradeExpiresAt = (org: OrgContext, starts: Date[]): Date =>
+  new Date(Math.min(...starts.map((d) => d.getTime())) - org.leadTimeMin * 60_000);
+
+/**
+ * The caller's own shift for a trade or suggestion: missing/deleted -> NOT_FOUND, someone else's
+ * -> FORBIDDEN. The caller checks expiry and holds (offer / active trade) next, in that order.
+ */
+export function assertOwnShift<T extends { assignedMembershipId: string | null }>(
+  org: OrgContext,
+  shift: T | null | undefined,
+): T {
+  if (!shift) throw notFound();
+  if (shift.assignedMembershipId !== org.membershipId) {
+    throw forbidden('You can only offer your own shift in an exchange');
+  }
+  return shift;
+}
+
 export interface TradeParties {
   initiatorMembershipId: string;
   counterpartyMembershipId: string;

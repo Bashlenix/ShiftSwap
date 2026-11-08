@@ -13,7 +13,7 @@ import type { PrismaService } from '../prisma/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { lockMemberships } from './trade-locks';
+import { activeTradesOfShiftsWhere, lockMemberships } from './trade-locks';
 import { notifyTrade, type TradeForNotice } from './trade-notifications';
 import { expired, matchParties, notFound, toSideCheck, type TradeParties } from './trade-rules';
 import { assertTradeTransition, isActiveTrade } from './trade-state';
@@ -56,6 +56,31 @@ export async function lockTradeParties(tx: Tx, org: OrgContext, trade: TradeRequ
     where: { organizationId: org.orgId, shiftId: { in: shiftIds }, status: 'OPEN' },
   });
   return { match: matchParties(trade, shifts), openOffers, shifts };
+}
+
+/**
+ * What already holds these shifts: active trades on either side (with the fields a replay check
+ * needs) and the number of OPEN offers. Plain reads, org-scoped; callers that need them
+ * authoritative read them under the locks.
+ */
+export async function shiftHolds(
+  db: Pick<Tx, 'tradeRequest' | 'offer'>,
+  orgId: string,
+  shiftIds: string[],
+) {
+  const active = await db.tradeRequest.findMany({
+    where: activeTradesOfShiftsWhere(orgId, shiftIds),
+    select: {
+      id: true,
+      initiatorShiftId: true,
+      counterpartyShiftId: true,
+      initiatorMembershipId: true,
+    },
+  });
+  const openOffers = await db.offer.count({
+    where: { organizationId: orgId, shiftId: { in: shiftIds }, status: 'OPEN' },
+  });
+  return { active, openOffers, held: active.length > 0 || openOffers > 0 };
 }
 
 /**

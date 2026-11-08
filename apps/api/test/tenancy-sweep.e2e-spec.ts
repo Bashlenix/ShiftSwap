@@ -593,6 +593,22 @@ describe('tenancy and permission sweep', () => {
       foreign: [],
     },
     {
+      route: 'GET orgs/:orgId/trades/options',
+      actor: 'employee',
+      expected: 200,
+      managerOnly: false,
+      setup: async (fx) => ({
+        params: base(),
+        query: `?shiftId=${(await mkShift(fx.a.employeeId)).id}`,
+      }),
+      foreign: [
+        {
+          name: 'shiftId of org B',
+          mutate: (r, fx) => ({ ...r, query: `?shiftId=${fx.b.shiftId}` }),
+        },
+      ],
+    },
+    {
       route: 'GET orgs/:orgId/trades/:tradeId',
       actor: 'manager',
       expected: 200,

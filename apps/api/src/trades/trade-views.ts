@@ -1,10 +1,13 @@
 import {
   TRADE_RESOLUTION_REASONS,
   type TradeDto,
+  type TradeOptionDto,
+  type TradeOptionReasons,
   type TradeResolutionReason,
   type TradeShiftDto,
 } from '@shiftswap/shared';
 import type { Prisma, TradeRequest } from '../generated/prisma/client';
+import type { TradeOptionCandidate } from '../matching/trade-options';
 
 /** Both shifts with their required skills (the only shift fields a trade shows). */
 export const tradeInclude = {
@@ -97,3 +100,23 @@ export const shiftWithSkills = {
   skills: { select: { skillId: true } },
 } satisfies Prisma.ShiftInclude;
 export type ShiftWithSkills = Prisma.ShiftGetPayload<{ include: typeof shiftWithSkills }>;
+
+/** One ranked suggestion: shift times, skills, location, owner name, reasons. Nothing else. */
+export function toTradeOptionDto(
+  candidate: TradeOptionCandidate,
+  reasons: TradeOptionReasons,
+): TradeOptionDto {
+  const s = candidate.shift;
+  return {
+    shift: {
+      id: s.id,
+      startAt: s.startAt.toISOString(),
+      endAt: s.endAt.toISOString(),
+      requiredSkillIds: [...s.requiredSkillIds].sort(),
+      location: s.location,
+    },
+    ownerMembershipId: candidate.ownerMembershipId,
+    ownerName: candidate.ownerName,
+    reasons,
+  };
+}

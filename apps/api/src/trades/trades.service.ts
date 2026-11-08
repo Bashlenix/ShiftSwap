@@ -3,24 +3,22 @@ import {
   ACTIVE_TRADE_STATUSES,
   type ProposeTradeInput,
   type TradeDto,
+  type TradeOptionDto,
+  type TradeReviewDto,
   type TradeStatus,
 } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/domain-error';
 import type { Prisma, TradeRequest } from '../generated/prisma/client';
 import { EligibilityLoader } from '../matching/eligibility-loader';
+import { selectTradeOptions } from '../matching/trade-options';
 import { NotificationsService } from '../notifications/notifications.service';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OrgContext } from '../tenancy/org-context.decorator';
+import { activeTradeWhere, lockActiveTradesOf, lockMemberships, lockTrade } from './trade-locks';
 import {
-  activeTradesOfShiftsWhere,
-  activeTradeWhere,
-  lockActiveTradesOf,
-  lockMemberships,
-  lockTrade,
-} from './trade-locks';
-import {
+  assertOwnShift,
   assertParty,
   assertVersion,
   conflict,
@@ -29,6 +27,7 @@ import {
   ineligible,
   isManager,
   notFound,
+  tradeExpiresAt,
   type TradeParties,
 } from './trade-rules';
 import { TRADE_INITIAL_STATUS, assertTradeTransition, isActiveTrade } from './trade-state';
@@ -42,15 +41,22 @@ import {
   recheckTrade,
   resolveTrade,
   runExpiring,
+  shiftHolds,
   TRADE_IS_EXPIRED,
   type TradeResolution,
 } from './trade-steps';
-import { shiftWithSkills, toDto, tradeSnapshot, withNames } from './trade-views';
+import { shiftWithSkills, toDto, toTradeOptionDto, tradeSnapshot, withNames } from './trade-views';
 
 type Tx = Prisma.TransactionClient;
 export type TradeScope = 'mine' | 'review';
 
 const MINE_LIMIT = 50;
+const OPTIONS_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+/**
+ * Safety bound on candidate shifts examined for one options request. Applied in start-time
+ * order, so in a very large org only the earliest 1000 shifts in the window are considered.
+ */
+const OPTIONS_CANDIDATE_LIMIT = 1000;
 const ACTIVE = [...ACTIVE_TRADE_STATUSES] as TradeStatus[];
 
 const notColleagueShift = () =>
@@ -76,16 +82,8 @@ export class TradesService {
 
   /* ------------------------------------------------------------------ reads */
 
-  async list(org: OrgContext, scope: TradeScope): Promise<TradeDto[]> {
-    if (scope === 'review') {
-      if (!isManager(org)) throw forbidden('Insufficient access level');
-      const rows = await this.prisma.tradeRequest.findMany({
-        where: activeTradeWhere(org.orgId),
-        include: withNames,
-        orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }],
-      });
-      return rows.map(toDto);
-    }
+  /** The caller's own trades (initiator or counterparty), newest first. */
+  async list(org: OrgContext): Promise<TradeDto[]> {
     const rows = await this.prisma.tradeRequest.findMany({
       where: {
         organizationId: org.orgId,
@@ -99,6 +97,95 @@ export class TradesService {
       take: MINE_LIMIT,
     });
     return rows.map(toDto);
+  }
+
+  /**
+   * Manager view: every active trade (no cap, as the spec has none) with a live `recheck` of
+   * both final schedules. Read-only: no locks, no state change. One recheck per trade (2 loader
+   * calls = 8 queries), run sequentially on purpose: each loader call has its own target shift
+   * so the calls cannot be merged, and parallel calls would exhaust the connection pool.
+   * Active trades are few (each holds two shifts until it expires), so the cost stays linear
+   * in a small number.
+   */
+  async review(org: OrgContext): Promise<TradeReviewDto[]> {
+    if (!isManager(org)) throw forbidden('Insufficient access level');
+    const rows = await this.prisma.tradeRequest.findMany({
+      where: activeTradeWhere(org.orgId),
+      include: withNames,
+      orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }],
+    });
+    const out: TradeReviewDto[] = [];
+    for (const row of rows) {
+      const recheck = await recheckTrade(this.loader, this.prisma, org, {
+        initiatorMembershipId: row.initiatorMembershipId,
+        counterpartyMembershipId: row.counterpartyMembershipId,
+        initiatorShift: row.initiatorShift,
+        counterpartyShift: row.counterpartyShift,
+      });
+      out.push({ ...toDto(row), recheck });
+    }
+    return out;
+  }
+
+  /**
+   * Suggested exchanges for one of the caller's shifts (max 8, ranked). Read-only. About 11
+   * queries regardless of org size: the caller's shift (2), its open offer / active trade
+   * checks (2, parallel), candidate shifts with skills and owner names (3), and ONE loader call
+   * (4) for every active member, with a window covering all candidates, so the caller's and
+   * every owner's schedule come from the same load (no per-candidate queries).
+   */
+  async options(org: OrgContext, shiftId: string): Promise<TradeOptionDto[]> {
+    const now = new Date();
+    const mine = assertOwnShift(
+      org,
+      await this.prisma.shift.findFirst({
+        where: { id: shiftId, organizationId: org.orgId, deletedAt: null },
+        include: shiftWithSkills,
+      }),
+    );
+    if (now >= tradeExpiresAt(org, [mine.startAt])) throw expired();
+    if ((await shiftHolds(this.prisma, org.orgId, [shiftId])).held) {
+      throw conflict('This shift is already offered or in another exchange');
+    }
+
+    const from = new Date(now.getTime() + org.leadTimeMin * 60_000);
+    const to = new Date(now.getTime() + OPTIONS_WINDOW_MS);
+    const rows = await this.prisma.shift.findMany({
+      where: {
+        organizationId: org.orgId,
+        deletedAt: null,
+        assignedMembershipId: { not: org.membershipId },
+        startAt: { gt: from, lte: to },
+        offers: { none: { status: 'OPEN' } },
+        initiatorTrades: { none: activeTradeWhere(org.orgId) },
+        counterpartyTrades: { none: activeTradeWhere(org.orgId) },
+      },
+      include: { ...shiftWithSkills, assignedMembership: { select: { displayName: true } } },
+      orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
+      take: OPTIONS_CANDIDATE_LIMIT,
+    });
+
+    const target = EligibilityLoader.toTargetShift(mine);
+    const loaded = await this.loader.load(this.prisma, org, target, undefined, {
+      window: { startAt: from, endAt: to },
+    });
+    return selectTradeOptions(
+      loaded.get(org.membershipId),
+      target,
+      rows.flatMap((r) =>
+        r.assignedMembership && r.assignedMembershipId
+          ? [
+              {
+                shift: { ...EligibilityLoader.toTargetShift(r), location: r.location },
+                ownerMembershipId: r.assignedMembershipId,
+                ownerName: r.assignedMembership.displayName,
+                owner: loaded.get(r.assignedMembershipId),
+              },
+            ]
+          : [],
+      ),
+      org.timezone,
+    ).map(({ candidate, reasons }) => toTradeOptionDto(candidate, reasons));
   }
 
   /** The two parties and managers see a trade; anyone else gets 404. */
@@ -137,32 +224,20 @@ export class TradesService {
         where: { id: { in: shiftIds }, organizationId: org.orgId, deletedAt: null },
         include: shiftWithSkills,
       });
-      const mine = shifts.find((s) => s.id === input.myShiftId);
+      const myRow = shifts.find((s) => s.id === input.myShiftId);
       const theirs = shifts.find((s) => s.id === input.theirShiftId);
-      if (!mine || !theirs) throw notFound();
-      if (mine.assignedMembershipId !== org.membershipId) {
-        throw forbidden('You can only offer your own shift in an exchange');
-      }
+      if (!myRow || !theirs) throw notFound();
+      const mine = assertOwnShift(org, myRow);
       const counterpartyId = theirs.assignedMembershipId;
       if (counterpartyId === null || counterpartyId === org.membershipId) {
         throw notColleagueShift();
       }
       await lockMemberships(tx, org.orgId, [org.membershipId, counterpartyId]);
 
-      const expiresAt = new Date(
-        Math.min(mine.startAt.getTime(), theirs.startAt.getTime()) - org.leadTimeMin * 60_000,
-      );
+      const expiresAt = tradeExpiresAt(org, [mine.startAt, theirs.startAt]);
       if (now >= expiresAt) throw expired();
 
-      const active = await tx.tradeRequest.findMany({
-        where: activeTradesOfShiftsWhere(org.orgId, shiftIds),
-        select: {
-          id: true,
-          initiatorShiftId: true,
-          counterpartyShiftId: true,
-          initiatorMembershipId: true,
-        },
-      });
+      const { active, held } = await shiftHolds(tx, org.orgId, shiftIds);
       const replay = active.find(
         (t) =>
           t.initiatorShiftId === mine.id &&
@@ -170,10 +245,7 @@ export class TradesService {
           t.initiatorMembershipId === org.membershipId,
       );
       if (replay) return { id: replay.id, created: false };
-      const openOffers = await tx.offer.count({
-        where: { organizationId: org.orgId, shiftId: { in: shiftIds }, status: 'OPEN' },
-      });
-      if (active.length > 0 || openOffers > 0) {
+      if (held) {
         throw conflict('One of these shifts is already offered or in another exchange');
       }
 

@@ -14,6 +14,8 @@ import {
   tradeVersionSchema,
   type ProposeTradeInput,
   type TradeDto,
+  type TradeOptionDto,
+  type TradeReviewDto,
   type TradeVersionInput,
 } from '@shiftswap/shared';
 import type { Response } from 'express';
@@ -30,7 +32,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SCOPES: readonly TradeScope[] = ['mine', 'review'];
 
 /** Unknown / malformed trade ids look like any other missing trade. */
-function tradeId(id: string): string {
+function uuidOrNotFound(id: string): string {
   if (!UUID.test(id)) throw new DomainError('NOT_FOUND', 'Not found');
   return id;
 }
@@ -45,13 +47,27 @@ export class TradesController {
 
   /** `review` is MANAGER-only; the service answers 403 so the route stays open to `mine`. */
   @Get()
-  list(@Org() org: OrgContext, @Query('scope') scope?: string): Promise<TradeDto[]> {
+  list(
+    @Org() org: OrgContext,
+    @Query('scope') scope?: string,
+  ): Promise<TradeDto[] | TradeReviewDto[]> {
     if (!SCOPES.includes(scope as TradeScope)) {
       throw new DomainError('VALIDATION_FAILED', 'Request validation failed', {
         issues: [{ path: 'scope', message: `Must be one of ${SCOPES.join(', ')}` }],
       });
     }
-    return this.trades.list(org, scope as TradeScope);
+    return scope === 'review' ? this.trades.review(org) : this.trades.list(org);
+  }
+
+  /** Suggested exchanges for the caller's own shift. Declared before `:tradeId`. */
+  @Get('options')
+  options(@Org() org: OrgContext, @Query('shiftId') shiftId?: string): Promise<TradeOptionDto[]> {
+    if (shiftId === undefined) {
+      throw new DomainError('VALIDATION_FAILED', 'Request validation failed', {
+        issues: [{ path: 'shiftId', message: 'Required' }],
+      });
+    }
+    return this.trades.options(org, uuidOrNotFound(shiftId));
   }
 
   /** 201 for a new trade, 200 when the same pair is already active (idempotent replay). */
@@ -68,7 +84,7 @@ export class TradesController {
 
   @Get(':tradeId')
   get(@Org() org: OrgContext, @Param('tradeId') id: string): Promise<TradeDto> {
-    return this.trades.get(org, tradeId(id));
+    return this.trades.get(org, uuidOrNotFound(id));
   }
 
   @Post(':tradeId/accept')
@@ -78,7 +94,7 @@ export class TradesController {
     @Param('tradeId') id: string,
     @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
   ): Promise<TradeDto> {
-    return this.trades.accept(org, tradeId(id), body.version);
+    return this.trades.accept(org, uuidOrNotFound(id), body.version);
   }
 
   @Post(':tradeId/decline')
@@ -88,7 +104,7 @@ export class TradesController {
     @Param('tradeId') id: string,
     @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
   ): Promise<TradeDto> {
-    return this.trades.decline(org, tradeId(id), body.version);
+    return this.trades.decline(org, uuidOrNotFound(id), body.version);
   }
 
   @Post(':tradeId/cancel')
@@ -98,7 +114,7 @@ export class TradesController {
     @Param('tradeId') id: string,
     @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
   ): Promise<TradeDto> {
-    return this.trades.cancel(org, tradeId(id), body.version);
+    return this.trades.cancel(org, uuidOrNotFound(id), body.version);
   }
 
   @Post(':tradeId/approve')
@@ -109,7 +125,7 @@ export class TradesController {
     @Param('tradeId') id: string,
     @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
   ): Promise<TradeDto> {
-    return this.approval.approve(org, tradeId(id), body.version);
+    return this.approval.approve(org, uuidOrNotFound(id), body.version);
   }
 
   @Post(':tradeId/reject')
@@ -120,6 +136,6 @@ export class TradesController {
     @Param('tradeId') id: string,
     @Body(ZodBody(tradeVersionSchema)) body: TradeVersionInput,
   ): Promise<TradeDto> {
-    return this.approval.reject(org, tradeId(id), body.version);
+    return this.approval.reject(org, uuidOrNotFound(id), body.version);
   }
 }
