@@ -44,10 +44,13 @@ export function useTrade(tradeId: string | undefined) {
   });
 }
 
+/** Third query-key segment of the exchange options queries: `['trades', orgId, OPTIONS_KEY, shiftId]`. */
+const OPTIONS_KEY = 'options';
+
 export function useTradeOptions(shiftId: string) {
   const org = useOrg();
   return useQuery({
-    queryKey: ['trades', org.organizationId, 'options', shiftId],
+    queryKey: ['trades', org.organizationId, OPTIONS_KEY, shiftId],
     queryFn: () =>
       apiFetch<TradeOptionDto[]>(
         orgApi(org, `/trades/options?shiftId=${encodeURIComponent(shiftId)}`),
@@ -104,9 +107,19 @@ export function useTradeMutation(onSuccess?: () => void) {
       onSuccess?.();
     },
     onError: (err, v) => setError(errorMessage(err, v.errorOpts)),
-    onSettled: async () => {
+    onSettled: async (data) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['trades'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['trades'],
+          predicate: (q) => q.queryKey[2] !== OPTIONS_KEY,
+        }),
+        // After a successful propose the shift is held, so its options now answer 409 and a
+        // refetch would retry for seconds before the dialog can close. Mark them stale only;
+        // the next open refetches. After a failure, refetch them so the dialog shows the truth.
+        queryClient.invalidateQueries({
+          queryKey: ['trades', org.organizationId, OPTIONS_KEY],
+          refetchType: data ? 'none' : 'active',
+        }),
         queryClient.invalidateQueries({ queryKey: ['shifts'] }),
         queryClient.invalidateQueries({ queryKey: ['offers'] }),
       ]);

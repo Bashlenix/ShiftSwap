@@ -1,6 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { logIn, PASSWORD, paceSignIn } from './helpers';
+import { expectNoSeriousAxeViolations, logIn, paceSignIn, PASSWORD } from './helpers';
 
 test('Anna logs in with the README credentials and sees her organisation', async ({ page }) => {
   await logIn(page, 'anna@shiftswap.test', PASSWORD);
@@ -42,8 +41,5 @@ test('wrong password shows a generic error', async ({ page }) => {
 
 test('login page has no serious or critical axe violations', async ({ page }) => {
   await page.goto('/login');
-  const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? '')),
-  ).toEqual([]);
+  await expectNoSeriousAxeViolations(page);
 });

@@ -179,5 +179,17 @@ The acting person is dropped (existing `notifyGroups` behaviour). Payload: `trad
 
 **Files:** Create `e2e/tests/trade-flow.spec.ts`. Modify demo seed (one PROPOSED trade between two demo employees, relative to today) and `test/seed-demo.e2e-spec.ts`; `docs/sdd.md` §41 (ADR-29 row; ADR-02 row notes "superseded for direct exchanges by ADR-29") and §37 trades note; README feature list if it lists flows.
 
-- [ ] Step 1: Playwright: employee proposes from My shifts → second employee accepts in My trades → manager approves in Review → both My shifts pages show the swapped shifts; one notification checked.
-- [ ] Step 2: Seed + docs; run `npm run lint`, `npm run typecheck`, `npm test`, API e2e, Playwright; commit.
+- [x] Step 1: Playwright: employee proposes from My shifts → second employee accepts in My trades → manager approves in Review → both My shifts pages show the swapped shifts; one notification checked.
+- [x] Step 2: Seed + docs; run `npm run lint`, `npm run typecheck`, `npm test`, API e2e, Playwright; commit.
+
+## Deviations from this plan (recorded at Task 11)
+
+- **Test files.** Trade API e2e tests live in four new spec files instead of one `trades.e2e-spec.ts`: `test/trades.e2e-spec.ts` (propose/accept/decline/cancel/read, expiry), `test/trades-approval.e2e-spec.ts` (Task 5), `test/trades-lifecycle.e2e-spec.ts` (Task 7) and `test/trades-options.e2e-spec.ts` (Task 8). Lifecycle cases for offers, deactivation and retention stay in their existing suites.
+- **`TradeLifecycle.onShiftChanged` takes flags.** The signature is `onShiftChanged(tx, orgId, shiftId, change: ShiftChange, actorId, opts)`, where `ShiftChange` (`shifts/shift-change.ts`) holds `assigneeChanged` / `timesOrSkillsChanged`. `ShiftsService.updateInTx` computes it once and passes it to both the offer and the trade lifecycle, instead of passing `before`/`after` rows. `lockActiveTradesOf` is not on the lifecycle; callers use `trade-locks.ts` directly.
+- **`SHIFT_DELETED` reason kept.** A deleted shift invalidates its trades with its own reason code `SHIFT_DELETED`, not `SHIFT_CHANGED`, so the copy can say what happened.
+- **Version re-sync for cosmetic edits.** A location/notes-only edit bumps the shift version but keeps the trade. Under the trade lock, the stored `*ShiftVersion` is advanced when it is exactly one behind; any other gap is left stale so approve sees the mismatch and invalidates. No new material-field snapshot columns. Documented in SDD §25 (trade situations table).
+- **Expiry wiring.** Lazy expiry uses `runExpiring` / `expireOrFlagIfExpired` (not `expireIfDue`), and the scheduler moved into its own `ExpiryModule`.
+- **Task 10 page title.** The review page heading is now "Review" (covers offers and exchanges); the nav label stays "Offer review". `e2e/tests/swap-flow.spec.ts` was updated to the new heading in Task 11.
+- **Task 11 journey data.** The seeded PROPOSED trade is Lukas (S-1004, 17:00–23:00) ↔ Mia (S-1002, 13:00–19:00). The Playwright journey therefore swaps Mia's overnight S-1008 for Lukas's 18:00–23:00 shift (which he got in swap-flow), because people-flow later needs Mia's S-1002 unchanged.
+- **Trade-flow relies on spec order.** `e2e/tests/trade-flow.spec.ts` runs after `swap-flow.spec.ts` in the `chromium` project (files run alphabetically with `workers: 1`; the file itself is `serial`): it needs Lukas to already hold Anna's former 18:00–23:00 give-away shift.
+- **Web fix: options invalidation after propose (`useTrades.ts`).** After a successful propose, `useTradeMutation`'s `onSettled` refetched the options of the shift just proposed. A held shift's options answer 409, and react-query retried for ~7 s before the dialog could close (found by the Task 11 Playwright journey; unit tests disable retries). Options are now only marked stale after a success and refetched after a failure; regression test in `ExchangeDialog.test.tsx`.

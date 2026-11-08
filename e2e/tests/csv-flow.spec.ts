@@ -1,8 +1,7 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { logInToLindenhof, openPage } from './helpers';
+import { expectNoSeriousAxeViolations, logInToLindenhof, openPage } from './helpers';
 
 // Runs in the chromium-csv project, which depends on chromium-people (see playwright.config.ts),
 // so it starts after people-flow.spec.ts against the same seeded demo data. The tests in this
@@ -22,13 +21,6 @@ T-9001,2030-07-02,08:00,12:00,Barista,E-004,Counter,First
 T-9002,2030-07-02,10:00,14:00,Barista,E-004,Counter,Second
 `;
 const FIXED_SHIFTS = OVERLAPPING_SHIFTS.replace('10:00,14:00', '12:00,16:00');
-
-async function expectNoSeriousAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? '')),
-  ).toEqual([]);
-}
 
 function section(page: Page, title: string) {
   return page.getByRole('region', { name: title });

@@ -86,6 +86,16 @@ describe('ExchangeDialog', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.stringContaining('Ben')));
   });
 
+  it('does not refetch the options of a shift it just proposed (they would answer 409)', async () => {
+    apiFetch.mockResolvedValue([option()]);
+    apiSend.mockResolvedValue(trade());
+    const { onDone } = open();
+    await userEvent.click(await screen.findByRole('button', { name: PROPOSE_BEN }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    const optionCalls = apiFetch.mock.calls.filter(([url]) => String(url).includes('/options'));
+    expect(optionCalls).toHaveLength(1);
+  });
+
   it('maps TRADE_INELIGIBLE to plain copy, stays open and refetches options', async () => {
     apiFetch.mockResolvedValue([option()]);
     apiSend.mockRejectedValue(

@@ -1,6 +1,11 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { PASSWORD, logInToLindenhof, openPage, paceSignIn } from './helpers';
+import {
+  expectNoSeriousAxeViolations,
+  logInToLindenhof,
+  openPage,
+  paceSignIn,
+  PASSWORD,
+} from './helpers';
 
 // Runs in the chromium-people project, which depends on the chromium project (see
 // playwright.config.ts), so it starts only after swap-flow.spec.ts has finished against the
@@ -9,13 +14,6 @@ test.describe.configure({ mode: 'serial' });
 
 const NEW_HIRE_EMAIL = `newhire+${Date.now()}@shiftswap.test`;
 const NEW_HIRE_NAME = 'Nora Newhire';
-
-async function expectNoSeriousAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? '')),
-  ).toEqual([]);
-}
 
 /** Polls Mailpit (served through the web proxy) until the invite mail for `email` has arrived. */
 async function inviteLinkFromMailpit(page: Page, email: string): Promise<string> {

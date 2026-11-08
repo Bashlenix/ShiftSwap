@@ -15,6 +15,7 @@ import {
   DEMO_PREFERENCES,
   DEMO_SHIFTS,
   DEMO_SKILLS,
+  DEMO_TRADES,
   demoShiftWindow,
 } from './demo-data';
 import { INVITE_TTL_MS, newInviteToken } from '../members/invite-token';
@@ -53,6 +54,7 @@ export async function seedDemo(
   acceptances: number;
   invites: number;
   notifications: number;
+  trades: number;
 }> {
   await resetAppTables(prisma);
 
@@ -165,7 +167,8 @@ export async function seedDemo(
     id: crypto.randomUUID(),
     ...demoShiftWindow(today, s, DEMO_TZ),
   }));
-  await prisma.shift.createMany({
+  const createdShifts = await prisma.shift.createManyAndReturn({
+    select: { id: true, version: true },
     data: shiftRows.map((r) => ({
       id: r.id,
       organizationId: orgIds.get(r.def.org)!,
@@ -177,6 +180,7 @@ export async function seedDemo(
         : null,
     })),
   });
+  const shiftVersions = new Map(createdShifts.map((c) => [c.id, c.version]));
   await prisma.shiftSkill.createMany({
     data: shiftRows.flatMap((r) =>
       r.def.skills.map((name) => ({
@@ -217,6 +221,39 @@ export async function seedDemo(
         status: 'PENDING' as const,
         createdAt: new Date(now - (o.acceptances.length - i) * 60_000),
       })),
+    });
+  }
+
+  // Exchange requests waiting for the colleague (PROPOSED), as if just proposed. Same expiry
+  // rule as the API: the earlier shift start minus the lead time.
+  for (const t of DEMO_TRADES) {
+    const mine = shiftRows.find((r) => r.def.key === t.initiatorShift)!;
+    const theirs = shiftRows.find((r) => r.def.key === t.counterpartyShift)!;
+    const org = mine.def.org;
+    if (
+      theirs.def.org !== org ||
+      mine.def.assignee !== t.initiator ||
+      theirs.def.assignee !== t.counterparty
+    ) {
+      throw new Error(`Demo trade ${t.initiatorShift}/${t.counterpartyShift} is inconsistent`);
+    }
+    const firstStart = Math.min(mine.startAt.getTime(), theirs.startAt.getTime());
+    const expiresAt = new Date(firstStart - DEMO_OFFER_LEAD_MIN * 60_000);
+    if (expiresAt.getTime() <= now) {
+      throw new Error(`Demo trade on ${t.initiatorShift} would already be expired`);
+    }
+    await prisma.tradeRequest.create({
+      data: {
+        organizationId: orgIds.get(org)!,
+        initiatorMembershipId: memberIds.get(`${org}|${t.initiator}`)!,
+        counterpartyMembershipId: memberIds.get(`${org}|${t.counterparty}`)!,
+        initiatorShiftId: mine.id,
+        counterpartyShiftId: theirs.id,
+        initiatorShiftVersion: shiftVersions.get(mine.id)!,
+        counterpartyShiftVersion: shiftVersions.get(theirs.id)!,
+        status: 'PROPOSED',
+        expiresAt,
+      },
     });
   }
 
@@ -263,6 +300,7 @@ export async function seedDemo(
     acceptances,
     invites,
     notifications,
+    trades,
   ] = await Promise.all([
     prisma.user.count(),
     prisma.organization.count(),
@@ -274,6 +312,7 @@ export async function seedDemo(
     prisma.acceptance.count(),
     prisma.invite.count(),
     prisma.notification.count(),
+    prisma.tradeRequest.count(),
   ]);
   return {
     users,
@@ -286,5 +325,6 @@ export async function seedDemo(
     acceptances,
     invites,
     notifications,
+    trades,
   };
 }
