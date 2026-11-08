@@ -157,6 +157,86 @@ describe('checkTrade', () => {
     };
     expect(checkTradeSide(side).eligible).toBe(true);
   });
+
+  it('cross-week exchange: each side is counted in the week of its incoming shift only', () => {
+    // Anna gives X (Fri 13 Nov, week A), gets Y (Mon 16 Nov, week B); Ben the reverse.
+    const XA = sh('X', '2026-11-13T17:00', '2026-11-13T23:00'); // 360 min, week A
+    const YB = sh('Y', '2026-11-16T09:00', '2026-11-16T15:00'); // 360 min, week B
+    const annaA = sh('AA', '2026-11-10T09:00', '2026-11-10T15:00'); // 360, week A
+    const annaB = sh('AB', '2026-11-18T09:00', '2026-11-18T13:00'); // 240, week B
+    const benA = sh('BA', '2026-11-11T09:00', '2026-11-11T13:00'); // 240, week A
+    const benB = sh('BB', '2026-11-19T09:00', '2026-11-19T13:00'); // 240, week B
+    const weekly600 = { ...org, defaultWeeklyLimitMin: 600 };
+    const anna = (shifts: ScheduledShift[]): TradeSide => ({
+      ctx: ctx(person('anna'), shifts, { org: weekly600 }),
+      outgoingShiftId: 'X',
+      incoming: target(YB, 'ben'),
+    });
+    const ben = (shifts: ScheduledShift[]): TradeSide => ({
+      ctx: ctx(person('ben'), shifts, { org: weekly600 }),
+      outgoingShiftId: 'Y',
+      incoming: target(XA, 'anna'),
+    });
+
+    // Anna week B: incoming 360 + AB 240 = 600 (X outgoing, removed) <= 600.
+    // (If her outgoing X's week A were counted instead: incoming Y 360 + AA 360 = 720 > 600, so this pins the week.)
+    // Ben week A: incoming 360 + BA 240 = 600 (Y outgoing, removed) <= 600.
+    expect(checkTrade(anna([XA, annaA, annaB]), ben([YB, benA, benB]))).toEqual({
+      initiator: { eligible: true, failedRules: [] },
+      counterparty: { eligible: true, failedRules: [] },
+      ready: true,
+    });
+
+    // Ben also works Thu 12 Nov 09:00–15:00 (360, week A): 360 + 240 + 360 = 960 > 600.
+    const benExtraA = sh('BC', '2026-11-12T09:00', '2026-11-12T15:00');
+    expect(checkTrade(anna([XA, annaA, annaB]), ben([YB, benA, benB, benExtraA]))).toEqual({
+      initiator: { eligible: true, failedRules: [] },
+      counterparty: { eligible: false, failedRules: ['WEEKLY_LIMIT'] },
+      ready: false,
+    });
+
+    // Initiator side: Anna also works Thu 19 Nov 09:00–13:00 (240, week B):
+    // 360 + AB 240 + 240 = 840 > 600. Ben stays clean (week A: 360 + 240 = 600).
+    const annaExtraB = sh('AC', '2026-11-19T09:00', '2026-11-19T13:00');
+    expect(checkTrade(anna([XA, annaA, annaB, annaExtraB]), ben([YB, benA, benB]))).toEqual({
+      initiator: { eligible: false, failedRules: ['WEEKLY_LIMIT'] },
+      counterparty: { eligible: true, failedRules: [] },
+      ready: false,
+    });
+  });
+
+  it('MIN_REST when a kept shift ends less than minRestMin before the incoming shift', () => {
+    // Kept night Fri 23:00–Sat 07:00 is back-to-back with X (X is outgoing and removed anyway).
+    // Incoming Y starts Sat 17:00: gap 07:00–17:00 = 600 min < 660.
+    // N starts Friday, so Saturday's daily total is just Y (360 min).
+    const night = sh('N', '2026-11-13T23:00', '2026-11-14T07:00');
+    expect(checkTradeSide(annaSide({}, [X, night])).failedRules).toEqual(['MIN_REST']);
+  });
+
+  it('autumn DST (25 Oct 2026): a 22:00–06:00 overnight incoming shift is 9 real hours', () => {
+    // Clocks go 03:00 -> 02:00: Sat 22:00–Sun 06:00 local = 540 min, counted on Saturday.
+    // X is removed and no other shifts exist, so the day total is just the incoming shift.
+    const night = sh('N', '2026-10-24T22:00', '2026-10-25T06:00');
+    const side = (maxDailyMin: number): TradeSide => ({
+      ctx: ctx(person('anna'), [X], { org: { ...org, maxDailyMin } }),
+      outgoingShiftId: 'X',
+      incoming: target(night, 'ben'),
+    });
+    expect(checkTradeSide(side(540))).toEqual({ eligible: true, failedRules: [] });
+    expect(checkTradeSide(side(480)).failedRules).toEqual(['DAILY_LIMIT']);
+  });
+
+  it('adjacent shifts do not overlap: only MIN_REST applies unless minRestMin is 0', () => {
+    // Kept Sat 14:00–17:00 ends exactly when incoming Y starts (half-open: no OVERLAP).
+    // Daily: 180 + 360 = 540 <= 600. Gap is 0 min < 660.
+    const adjacent = sh('K', '2026-11-14T14:00', '2026-11-14T17:00');
+    const noRest = { org: { ...org, minRestMin: 0 } };
+    expect(checkTradeSide(annaSide(noRest, [X, adjacent]))).toEqual({
+      eligible: true,
+      failedRules: [],
+    });
+    expect(checkTradeSide(annaSide({}, [X, adjacent])).failedRules).toEqual(['MIN_REST']);
+  });
 });
 
 describe('rankTradeOptions', () => {
