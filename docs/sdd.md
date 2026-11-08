@@ -613,6 +613,14 @@ function checkEligibility(ctx: EligibilityContext, shift: Shift): EligibilityRes
 }
 ```
 
+**Trade check and verification (2026-11-08, ADR-29)**
+
+- `checkTradeSide` (`apps/api/src/matching/trade.ts`) removes the person's outgoing shift from their schedule, then runs the unchanged `checkEligibility` on the incoming shift. `checkTrade` evaluates both sides independently and returns `{ initiator, counterparty, ready }`. Pure, no DB writes.
+- The loader option `opts.window` (`eligibility-loader.ts`) widens the shift and unavailability query to every week the window touches, ±1 day.
+- Verified against the code: overnight shifts count toward the local day and week they start in; weeks run Monday 00:00 to Monday 00:00 in the org timezone (`weekWindow` in `time.ts`); overlap is half-open, so back-to-back shifts are not `OVERLAP` but are `MIN_REST` when the gap is under `min_rest_min`.
+- These are company hour rules, not a guarantee of German labour-law compliance.
+- Test evidence: `trade.spec.ts` (cross-week, rest before incoming, autumn DST on 25 Oct 2026, adjacent shifts), `eligibility.spec.ts`, `matching.properties.spec.ts`, `test/trades*.e2e-spec.ts`, `test/eligibility-loader.e2e-spec.ts`.
+
 **Known limitation:** checks are per organisation; conflicts with shifts at another employer are invisible by design.
 
 ## 19. API Design
