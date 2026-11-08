@@ -11,7 +11,8 @@ type Tx = Prisma.TransactionClient;
  * Locks select ids only; the rows are then loaded through Prisma in the same transaction.
  */
 
-const ACTIVE = [...ACTIVE_TRADE_STATUSES];
+/** ACTIVE_TRADE_STATUSES as a mutable list, for Prisma `in` filters and raw `ANY(...)`. */
+export const ACTIVE_STATUSES = [...ACTIVE_TRADE_STATUSES];
 
 async function loadLocked(tx: Tx, ids: string[]): Promise<TradeRequest[]> {
   if (ids.length === 0) return [];
@@ -20,7 +21,10 @@ async function loadLocked(tx: Tx, ids: string[]): Promise<TradeRequest[]> {
 
 /** Org-scoped where-clause for active trades; spread it and add the shift or member filter. */
 export function activeTradeWhere(orgId: string) {
-  return { organizationId: orgId, status: { in: ACTIVE } } satisfies Prisma.TradeRequestWhereInput;
+  return {
+    organizationId: orgId,
+    status: { in: ACTIVE_STATUSES },
+  } satisfies Prisma.TradeRequestWhereInput;
 }
 
 /** Active trades touching any of the shifts, on either side. */
@@ -119,7 +123,7 @@ export async function lockActiveTradesOf(
   const locked = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "trade_requests"
      WHERE organization_id = ${orgId}
-       AND status = ANY(${ACTIVE}::"TradeStatus"[])
+       AND status = ANY(${ACTIVE_STATUSES}::"TradeStatus"[])
        AND (initiator_shift_id = ANY(${ids}::text[]) OR counterparty_shift_id = ANY(${ids}::text[]))
      ORDER BY id FOR UPDATE`;
   return loadLocked(
@@ -137,7 +141,7 @@ export async function lockActiveTradesOfMember(
   const locked = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "trade_requests"
      WHERE organization_id = ${orgId}
-       AND status = ANY(${ACTIVE}::"TradeStatus"[])
+       AND status = ANY(${ACTIVE_STATUSES}::"TradeStatus"[])
        AND (initiator_membership_id = ${membershipId} OR counterparty_membership_id = ${membershipId})
      ORDER BY id FOR UPDATE`;
   return loadLocked(

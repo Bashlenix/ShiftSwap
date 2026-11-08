@@ -162,6 +162,52 @@ export async function resolveTrade(
   return after;
 }
 
+/** Why an active trade can no longer happen; also the `tradeReason` of TRADE_INVALIDATED. */
+export type InvalidationReason = NonNullable<NotificationPayload['tradeReason']>;
+
+/**
+ * Active -> INVALIDATED for a trade locked by the caller (resolvedBy = the actor, null for the
+ * system), audited as `trade.invalidated` with the reason plus `metadata`. Both parties are told
+ * with the reason, the managers too if it was PENDING; the actor is dropped. Assignments stay
+ * as they are, and no offer is created or changed.
+ */
+export async function invalidateTrade(
+  tx: Tx,
+  audit: AuditService,
+  notifications: NotificationsService,
+  actor: TradeActor,
+  trade: TradeRequest,
+  reason: InvalidationReason,
+  now: Date,
+  metadata: Record<string, unknown> = {},
+): Promise<void> {
+  assertTradeTransition(trade.status, 'INVALIDATED');
+  const after = await resolveTrade(
+    tx,
+    audit,
+    actor,
+    trade,
+    { status: 'INVALIDATED', reason, audit: 'trade.invalidated' },
+    now,
+    { reason, ...metadata },
+  );
+  const wasPending = trade.status === 'PENDING_MANAGER_APPROVAL';
+  await notifyTrade(
+    notifications,
+    tx,
+    actor.orgId,
+    'TRADE_INVALIDATED',
+    after,
+    {
+      initiator: true,
+      counterparty: true,
+      managers: wasPending ? await notifications.managerIds(tx, actor.orgId) : [],
+    },
+    actor.membershipId,
+    { tradeReason: reason },
+  );
+}
+
 /** TRADE_* notifications in the caller's org, caused by the calling member (who is dropped). */
 export function notifyTradeAs(
   notifications: NotificationsService,

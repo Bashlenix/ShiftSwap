@@ -172,6 +172,25 @@ export function notificationText(
 }
 
 /**
+ * Why a trade was invalidated, as a clause (`tradeReason`); undefined for a missing or unknown
+ * code, which then gets the neutral copy. Same meaning as the web INVALIDATED_REASONS.
+ */
+function invalidatedBecause(reason: unknown): string | undefined {
+  switch (reason) {
+    case 'SHIFT_CHANGED':
+      return 'a shift was changed';
+    case 'SHIFT_DELETED':
+      return 'a shift was removed';
+    case 'MEMBER_DEACTIVATED':
+      return 'one of the people is no longer active';
+    case 'RECHECK_FAILED':
+      return 'it no longer fits the scheduling rules';
+    default:
+      return undefined;
+  }
+}
+
+/**
  * TRADE_* copy. For a trade person `shift*` is the shift they give and `incoming*` the one they
  * get; for a manager `shift*` is the initiator's shift and `incoming*` the counterparty's.
  */
@@ -193,6 +212,8 @@ function tradeText(
   }
   const other: Slot = p.role === 'initiator' ? 'counterparty' : 'initiator';
   const pair = `your shift ${give} for ${get}`;
+  const because = invalidatedBecause(p.tradeReason);
+  const noLonger = because ? `is no longer possible because ${because}` : 'is no longer possible';
   if (p.role === 'manager') {
     const both = `${give} ↔ ${get}`;
     switch (n.type) {
@@ -204,8 +225,17 @@ function tradeText(
             `${x.initiator} and ${x.counterparty} want to exchange shifts (${both}). Please review.`,
           `Two colleagues want to exchange shifts (${both}). Please review.`,
         );
+      case 'TRADE_DECLINED':
+        // Managers only get this when the counterparty withdrew the consent they had given.
+        return pick(
+          names,
+          ['counterparty'],
+          (x) =>
+            `${x.counterparty} withdrew their agreement to the exchange waiting for review (${both}). Nothing was swapped.`,
+          `A shift exchange waiting for review (${both}) was withdrawn. Nothing was swapped.`,
+        );
       case 'TRADE_INVALIDATED':
-        return `A shift exchange waiting for review (${both}) is no longer possible.`;
+        return `A shift exchange waiting for review (${both}) ${noLonger}.`;
       case 'TRADE_EXPIRED':
         return `A shift exchange waiting for review (${both}) expired.`;
       case 'TRADE_CANCELLED':
@@ -251,7 +281,7 @@ function tradeText(
     case 'TRADE_EXPIRED':
       return `The exchange of ${pair} expired. You keep your shift.`;
     case 'TRADE_INVALIDATED':
-      return `The exchange of ${pair} is no longer possible because a shift or schedule changed. You keep your shift.`;
+      return `The exchange of ${pair} ${noLonger}. You keep your shift.`;
     default:
       return FALLBACK;
   }

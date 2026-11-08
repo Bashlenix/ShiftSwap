@@ -6,7 +6,15 @@ export const TRADE_INITIAL_STATUS: TradeStatus = 'PROPOSED';
 
 const TRADE_TRANSITIONS: Partial<Record<TradeStatus, readonly TradeStatus[]>> = {
   PROPOSED: ['PENDING_MANAGER_APPROVAL', 'DECLINED', 'CANCELLED', 'EXPIRED', 'INVALIDATED'],
-  PENDING_MANAGER_APPROVAL: ['APPROVED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'INVALIDATED'],
+  // DECLINED from PENDING: the counterparty withdraws the consent they gave.
+  PENDING_MANAGER_APPROVAL: [
+    'APPROVED',
+    'REJECTED',
+    'DECLINED',
+    'CANCELLED',
+    'EXPIRED',
+    'INVALIDATED',
+  ],
 };
 
 export function assertTradeTransition(from: TradeStatus, to: TradeStatus): void {

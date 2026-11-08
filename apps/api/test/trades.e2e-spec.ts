@@ -430,17 +430,46 @@ describe('trades API', () => {
       expect(await assignments([p.x, p.y])).toEqual(before);
     });
 
-    it('accept after a shift changed -> 409 TRADE_CONFLICT, trade unchanged', async () => {
+    it('accept after a shift changed -> 409 TRADE_CONFLICT, INVALIDATED committed, parties told', async () => {
       const p = await pair();
+      const before = await assignments([p.x, p.y]);
       const t = await proposed(p.x, p.y);
       await ctx.prisma.shift.update({ where: { id: p.y }, data: { version: { increment: 1 } } });
+      const changed = await assignments([p.x, p.y]);
       const res = await api(app, ben.cookie)
         .post(url(`/${t.id}/accept`))
         .send({ version: 1 });
       expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('TRADE_CONFLICT');
       const row = await ctx.prisma.tradeRequest.findUniqueOrThrow({ where: { id: t.id } });
-      expect(row.status).toBe('PROPOSED');
+      expect(row).toMatchObject({
+        status: 'INVALIDATED',
+        resolutionReason: 'SHIFT_CHANGED',
+        resolvedByMembershipId: ben.membershipId,
+        counterpartyConsentedAt: null,
+        version: 2,
+      });
+      expect(await assignments([p.x, p.y])).toEqual(changed);
+      expect(changed).not.toEqual(before);
+      // Ben is the actor and sees the 409 directly; Anna is told, managers are not (was PROPOSED).
+      const notes = await notificationsFor(anna.membershipId, 'TRADE_INVALIDATED', t.id);
+      expect(notes).toHaveLength(1);
+      expect(notes[0].payload).toMatchObject({ tradeReason: 'SHIFT_CHANGED', role: 'initiator' });
+      expect(await notificationsFor(ben.membershipId, 'TRADE_INVALIDATED', t.id)).toHaveLength(0);
+      expect(await notificationsFor(max.membershipId, 'TRADE_INVALIDATED', t.id)).toHaveLength(0);
+      expect(await notificationsFor(anna.membershipId, 'TRADE_ACCEPTED', t.id)).toHaveLength(0);
+      const audit = await ctx.prisma.auditLog.findMany({
+        where: { entityId: t.id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(audit.map((a) => a.action)).toEqual(['trade.proposed', 'trade.invalidated']);
+      // A repeat is a plain INVALID_TRANSITION; the shifts are free for a new trade.
+      const again = await api(app, ben.cookie)
+        .post(url(`/${t.id}/accept`))
+        .send({ version: 2 });
+      expect(again.status).toBe(409);
+      expect(again.body.error.code).toBe('INVALID_TRANSITION');
+      expect((await propose(anna, p.x, p.y)).status).toBe(201);
     });
 
     it('accept while a shift has an OPEN offer -> 409 TRADE_CONFLICT, trade unchanged', async () => {
@@ -518,6 +547,53 @@ describe('trades API', () => {
       expect(late.body.error.code).toBe('INVALID_TRANSITION');
       // The shifts are free again: a new trade on the same pair is allowed.
       expect((await propose(anna, p.x, p.y)).status).toBe(201);
+      expect(await assignments([p.x, p.y])).toEqual(before);
+    });
+
+    it('Ben withdraws consent on a PENDING trade -> DECLINED, Anna + managers notified', async () => {
+      const p = await pair();
+      const before = await assignments([p.x, p.y]);
+      const t = await proposed(p.x, p.y);
+      const accepted = await api(app, ben.cookie)
+        .post(url(`/${t.id}/accept`))
+        .send({ version: 1 });
+      expect(accepted.status).toBe(200);
+      const own = await api(app, anna.cookie)
+        .post(url(`/${t.id}/decline`))
+        .send({ version: 2 });
+      expect(own.status).toBe(403);
+      const res = await api(app, ben.cookie)
+        .post(url(`/${t.id}/decline`))
+        .send({ version: 2 });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        status: 'DECLINED',
+        resolutionReason: 'DECLINED',
+        version: 3,
+      });
+      expect(res.body.counterpartyConsentedAt).not.toBeNull();
+      const again = await api(app, ben.cookie)
+        .post(url(`/${t.id}/decline`))
+        .send({ version: 2 });
+      expect(again.status).toBe(200);
+      expect(again.body.version).toBe(3);
+
+      expect(await notificationsFor(anna.membershipId, 'TRADE_DECLINED', t.id)).toHaveLength(1);
+      const maxNotes = await notificationsFor(max.membershipId, 'TRADE_DECLINED', t.id);
+      expect(maxNotes).toHaveLength(1);
+      expect(maxNotes[0].payload).toMatchObject({ role: 'manager', tradeId: t.id });
+      expect(await notificationsFor(ben.membershipId, 'TRADE_DECLINED', t.id)).toHaveLength(0);
+      const audit = await ctx.prisma.auditLog.findMany({
+        where: { entityId: t.id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(audit.map((a) => a.action)).toEqual([
+        'trade.proposed',
+        'trade.accepted',
+        'trade.declined',
+      ]);
+      const review = await api(app, max.cookie).get(url('?scope=review'));
+      expect(review.body.map((r: { id: string }) => r.id)).not.toContain(t.id);
       expect(await assignments([p.x, p.y])).toEqual(before);
     });
 
@@ -611,6 +687,58 @@ describe('trades API', () => {
       }
       const carlaList = await api(app, carla.cookie).get(url('?scope=mine'));
       expect(carlaList.body.map((t: { id: string }) => t.id)).not.toContain(tradeId);
+    });
+
+    it('scope=mine keeps an old active trade even with more finished trades than the limit', async () => {
+      const dora = await makeMember(ctx, orgId, {
+        accessLevel: 'EMPLOYEE',
+        name: 'Dora',
+        skillNames: ['BAR'],
+      });
+      const eli = await makeMember(ctx, orgId, {
+        accessLevel: 'EMPLOYEE',
+        name: 'Eli',
+        skillNames: ['BAR'],
+      });
+      const dx = await makeShift(dora.membershipId);
+      const ey = await makeShift(eli.membershipId);
+      const active = await proposed(dx, ey, dora);
+      await ctx.prisma.tradeRequest.update({
+        where: { id: active.id },
+        data: { createdAt: new Date(Date.now() - 30 * 24 * 3600_000) },
+      });
+      const fx = await makeShift(dora.membershipId);
+      const fy = await makeShift(eli.membershipId);
+      const now = Date.now();
+      await ctx.prisma.tradeRequest.createMany({
+        data: Array.from({ length: 55 }, (_, i) => ({
+          organizationId: orgId,
+          initiatorMembershipId: dora.membershipId,
+          counterpartyMembershipId: eli.membershipId,
+          initiatorShiftId: fx,
+          counterpartyShiftId: fy,
+          initiatorShiftVersion: 1,
+          counterpartyShiftVersion: 1,
+          status: 'DECLINED' as const,
+          resolutionReason: 'DECLINED',
+          resolvedAt: new Date(now - i * 1000),
+          expiresAt: new Date(now + 24 * 3600_000),
+          initiatorConsentedAt: new Date(now - i * 1000),
+          createdAt: new Date(now - i * 1000),
+        })),
+      });
+      for (const who of [dora, eli]) {
+        const res = await api(app, who.cookie).get(url('?scope=mine'));
+        expect(res.status).toBe(200);
+        expect(res.body).toHaveLength(50);
+        const ids = res.body.map((t: { id: string }) => t.id);
+        expect(ids).toContain(active.id);
+        expect(res.body.filter((t: { status: string }) => t.status === 'DECLINED')).toHaveLength(
+          49,
+        );
+        const created = res.body.map((t: { createdAt: string }) => t.createdAt);
+        expect([...created].sort().reverse()).toEqual(created);
+      }
     });
 
     it('GET /:id: parties and managers 200, Carla 404', async () => {

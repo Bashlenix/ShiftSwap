@@ -1,4 +1,4 @@
-import type { TradeShiftDto } from '@shiftswap/shared';
+import type { TradeDto, TradeShiftDto } from '@shiftswap/shared';
 import { useRef } from 'react';
 import { Link, useParams } from 'react-router';
 import { Feedback } from '../../components/Feedback';
@@ -8,7 +8,7 @@ import { useOrg } from '../org/useOrg';
 import { useTrade, useTradeMutation } from './useTrades';
 import { TradeActions } from './TradeActions';
 import { TradeStatusBadge } from './TradeStatusBadge';
-import { otherParty, statusSentence, viewerSides } from './trade-copy';
+import { isParty, otherParty, partiesLabel, statusSentence, viewerSides } from './trade-copy';
 
 function Side({
   id,
@@ -53,42 +53,62 @@ export function TradeDetailPage() {
     </Link>
   );
   const t = trade.data;
-  const sides = t && viewerSides(t, org.membershipId);
-  const other = t && otherParty(t, org.membershipId);
 
   return (
     <div className="flex flex-col gap-4">
       {back}
       {trade.isPending && <p>Loading…</p>}
       {trade.isError && <p role="alert">Could not load this exchange. It may no longer exist.</p>}
-      {t && sides && (
+      {t && (
         <>
           <PageHeader
             id="trade-heading"
-            title={`Exchange with ${other}`}
+            title={
+              isParty(t, org.membershipId)
+                ? `Exchange with ${otherParty(t, org.membershipId)}`
+                : `Exchange between ${partiesLabel(t)}`
+            }
             actions={<TradeStatusBadge status={t.status} />}
           />
           <p>{statusSentence(t, org.membershipId)}</p>
           <Feedback error={error} notice={notice} containerRef={feedbackRef} collapse />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Side
-              id="side-give"
-              title="You give"
-              shift={sides.give}
-              who={`${other} would take this shift`}
-              timezone={org.timezone}
-            />
-            <Side
-              id="side-get"
-              title="You get"
-              shift={sides.get}
-              who={`From ${other}`}
-              timezone={org.timezone}
-            />
+            {sideProps(t, org.membershipId).map((side) => (
+              <Side key={side.id} {...side} timezone={org.timezone} />
+            ))}
           </div>
           <TradeActions trade={t} busy={mutation.isPending} onAct={act} />
         </>
       )}
     </div>
   );
+}
+
+/**
+ * The two cards. A party reads "You give / You get"; anyone else (a manager opening the link)
+ * reads who gives which shift, by name.
+ */
+function sideProps(t: TradeDto, membershipId: string) {
+  if (!isParty(t, membershipId)) {
+    return [
+      {
+        id: 'side-initiator',
+        title: `${t.initiatorName} gives`,
+        shift: t.initiatorShift,
+        who: `${t.counterpartyName} would take this shift`,
+      },
+      {
+        id: 'side-counterparty',
+        title: `${t.counterpartyName} gives`,
+        shift: t.counterpartyShift,
+        who: `${t.initiatorName} would take this shift`,
+      },
+    ];
+  }
+  const { give, get } = viewerSides(t, membershipId);
+  const other = otherParty(t, membershipId);
+  return [
+    { id: 'side-give', title: 'You give', shift: give, who: `${other} would take this shift` },
+    { id: 'side-get', title: 'You get', shift: get, who: `From ${other}` },
+  ];
 }

@@ -71,7 +71,10 @@ export function activeTradeByShift(trades: TradeDto[]): Map<string, string> {
 
 const NOTICES: Record<TradeAction, (t: TradeDto) => string> = {
   accept: () => 'Accepted. A manager still has to approve; your shifts do not change until then.',
-  decline: () => 'Declined. Nothing was swapped.',
+  decline: (t) =>
+    t.status === 'PENDING_MANAGER_APPROVAL'
+      ? 'Agreement withdrawn. Nothing was swapped.'
+      : 'Declined. Nothing was swapped.',
   cancel: () => 'Exchange withdrawn. Nothing was swapped.',
   approve: (t) => `Approved. ${partiesLabel(t)} have swapped shifts.`,
   reject: (t) => `Rejected the exchange between ${partiesLabel(t)}. Nothing was swapped.`,

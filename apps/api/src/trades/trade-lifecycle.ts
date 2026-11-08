@@ -5,9 +5,7 @@ import type { Prisma, TradeRequest } from '../generated/prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { ShiftChange } from '../shifts/shift-change';
 import { activeTradesOfShiftsWhere, activeTradeWhere } from './trade-locks';
-import { notifyTrade } from './trade-notifications';
-import { assertTradeTransition } from './trade-state';
-import { resolveTrade } from './trade-steps';
+import { invalidateTrade } from './trade-steps';
 
 type Tx = Prisma.TransactionClient;
 type LifecycleReason = Extract<
@@ -109,7 +107,15 @@ export class TradeLifecycle {
   ): Promise<number> {
     const sorted = [...trades].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     for (const t of sorted) {
-      await this.invalidate(tx, orgId, t, 'MEMBER_DEACTIVATED', actorMembershipId, now);
+      await invalidateTrade(
+        tx,
+        this.audit,
+        this.notifications,
+        { orgId, membershipId: actorMembershipId },
+        t,
+        'MEMBER_DEACTIVATED',
+        now,
+      );
     }
     return sorted.length;
   }
@@ -129,48 +135,16 @@ export class TradeLifecycle {
       orderBy: { id: 'asc' },
     });
     for (const t of trades) {
-      await this.invalidate(tx, orgId, t, reason, actorMembershipId, now, mark);
+      await invalidateTrade(
+        tx,
+        this.audit,
+        this.notifications,
+        { orgId, membershipId: actorMembershipId },
+        t,
+        reason,
+        now,
+        mark,
+      );
     }
-  }
-
-  /**
-   * Active -> INVALIDATED (resolvedBy = actor, null for the system), audited as
-   * `trade.invalidated` with the reason. Both parties are told, the managers too if it was
-   * PENDING; the actor is dropped.
-   */
-  private async invalidate(
-    tx: Tx,
-    orgId: string,
-    trade: TradeRequest,
-    reason: LifecycleReason,
-    actorMembershipId: string | null,
-    now: Date,
-    mark: { source?: 'CSV' } = {},
-  ): Promise<void> {
-    assertTradeTransition(trade.status, 'INVALIDATED');
-    const after = await resolveTrade(
-      tx,
-      this.audit,
-      { orgId, membershipId: actorMembershipId },
-      trade,
-      { status: 'INVALIDATED', reason, audit: 'trade.invalidated' },
-      now,
-      { reason, ...mark },
-    );
-    const wasPending = trade.status === 'PENDING_MANAGER_APPROVAL';
-    await notifyTrade(
-      this.notifications,
-      tx,
-      orgId,
-      'TRADE_INVALIDATED',
-      after,
-      {
-        initiator: true,
-        counterparty: true,
-        managers: wasPending ? await this.notifications.managerIds(tx, orgId) : [],
-      },
-      actorMembershipId,
-      { tradeReason: reason },
-    );
   }
 }

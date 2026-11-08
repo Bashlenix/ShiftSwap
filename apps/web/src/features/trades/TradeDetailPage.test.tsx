@@ -4,7 +4,7 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithOrg } from '../../test-utils';
 import { TradeDetailPage } from './TradeDetailPage';
-import { incoming, trade } from './test-fixtures';
+import { hours, incoming, trade } from './test-fixtures';
 
 const apiFetch = vi.hoisted(() => vi.fn());
 const apiSend = vi.hoisted(() => vi.fn());
@@ -76,6 +76,59 @@ describe('TradeDetailPage', () => {
     renderDetail(trade({ status: 'INVALIDATED', resolutionReason: 'SHIFT_CHANGED' }));
     expect(await screen.findByText(/shift was changed/i)).toBeVisible();
     expect(screen.getByText(/nothing was swapped/i)).toBeVisible();
+  });
+
+  it('lets the counterparty withdraw their agreement while a manager decides', async () => {
+    renderDetail(
+      incoming({
+        id: 't1',
+        version: 5,
+        status: 'PENDING_MANAGER_APPROVAL',
+        counterpartyConsentedAt: hours(-1),
+      }),
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Accept exchange with Ben' }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Withdraw my agreement to the exchange with Ben',
+      }),
+    );
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/trades/t1/decline', {
+        version: 5,
+      }),
+    );
+    expect(await screen.findByText('Agreement withdrawn. Nothing was swapped.')).toBeVisible();
+  });
+
+  it('does not offer the initiator a withdraw-agreement button', async () => {
+    renderDetail(trade({ status: 'PENDING_MANAGER_APPROVAL', counterpartyConsentedAt: hours(-1) }));
+    expect(await screen.findByRole('button', { name: 'Withdraw exchange with Ben' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Withdraw my agreement/ })).not.toBeInTheDocument();
+  });
+
+  it('shows a manager who is not a party a neutral view without actions', async () => {
+    renderDetail(
+      trade({
+        status: 'PENDING_MANAGER_APPROVAL',
+        initiatorMembershipId: 'mem-2',
+        initiatorName: 'Ana',
+        counterpartyMembershipId: 'mem-3',
+        counterpartyName: 'Ben',
+        counterpartyConsentedAt: hours(-1),
+      }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Exchange between Ana and Ben' }),
+    ).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Ana gives' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Ben gives' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'You give' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'You get' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/your shift/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('shows not-found copy when the trade is missing', async () => {

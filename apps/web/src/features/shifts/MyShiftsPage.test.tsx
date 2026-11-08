@@ -215,6 +215,22 @@ describe('MyShiftsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('This shift is already offered.');
   });
 
+  it('explains a 409 TRADE_CONFLICT when offering a shift that is in an exchange', async () => {
+    const { ApiError } = await import('../../lib/api');
+    setup([shift('s1', 48)]);
+    apiSend.mockRejectedValue(
+      new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } }),
+    );
+    renderWithOrg(<MyShiftsPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Offer this shift' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This shift is in an exchange. Withdraw or finish the exchange first.',
+    );
+  });
+
   describe('Exchange', () => {
     it('shows Exchange on a future shift and opens the dialog', async () => {
       setup([shift('s1', 48)]);

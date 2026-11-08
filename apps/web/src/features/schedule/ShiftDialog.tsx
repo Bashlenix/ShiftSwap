@@ -189,7 +189,7 @@ function ShiftForm({
         try {
           await apiSend('POST', orgApi(org, '/offers'), { shiftId, kind: 'OPEN_SHIFT' });
         } catch (err) {
-          offerFailure = errorMessage(err);
+          offerFailure = errorMessage(err, { context: 'offer' });
         }
       }
       if (offerFailure)

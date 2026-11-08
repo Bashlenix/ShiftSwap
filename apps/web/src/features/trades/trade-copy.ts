@@ -44,6 +44,16 @@ export function isCounterparty(t: TradeDto, membershipId: string): boolean {
   return t.counterpartyMembershipId === membershipId;
 }
 
+/** False for a manager who opens someone else's trade: the copy then names both people. */
+export function isParty(t: TradeDto, membershipId: string): boolean {
+  return t.initiatorMembershipId === membershipId || t.counterpartyMembershipId === membershipId;
+}
+
+/** DECLINED after the counterparty had agreed: they withdrew their agreement. */
+function consentWithdrawn(t: TradeDto): boolean {
+  return t.status === 'DECLINED' && t.counterpartyConsentedAt !== null;
+}
+
 /** The shift `membershipId` would give away and the one they would get. */
 export function viewerSides(
   t: TradeDto,
@@ -56,6 +66,7 @@ export function viewerSides(
 
 /** One plain sentence: where the trade stands and what happens to the shifts. */
 export function statusSentence(t: TradeDto, membershipId: string): string {
+  if (!isParty(t, membershipId)) return neutralSentence(t);
   const other = otherParty(t, membershipId);
   const asCounterparty = isCounterparty(t, membershipId);
   switch (t.status) {
@@ -68,6 +79,10 @@ export function statusSentence(t: TradeDto, membershipId: string): string {
     case 'APPROVED':
       return 'The exchange is complete. Your schedule has been updated.';
     case 'DECLINED':
+      if (consentWithdrawn(t))
+        return asCounterparty
+          ? `You withdrew your agreement to this exchange. ${NOTHING_SWAPPED}`
+          : `${other} withdrew their agreement to this exchange. ${NOTHING_SWAPPED}`;
       return asCounterparty
         ? `You declined this exchange. ${NOTHING_SWAPPED}`
         : `${other} declined this exchange. ${NOTHING_SWAPPED}`;
@@ -78,6 +93,35 @@ export function statusSentence(t: TradeDto, membershipId: string): string {
     case 'EXPIRED':
       return `This exchange expired before it was finished. ${NOTHING_SWAPPED}`;
     case 'INVALIDATED':
-      return `${(t.resolutionReason && INVALIDATED_REASONS[t.resolutionReason]) ?? INVALIDATED_FALLBACK} ${NOTHING_SWAPPED}`;
+      return invalidatedSentence(t);
   }
+}
+
+/** The same states for someone who is not part of the trade (a manager): names, no "you". */
+function neutralSentence(t: TradeDto): string {
+  const who = t.counterpartyName;
+  switch (t.status) {
+    case 'PROPOSED':
+      return `Waiting for ${who} to accept or decline. Shifts do not change until a manager approves.`;
+    case 'PENDING_MANAGER_APPROVAL':
+      return 'Waiting for a manager to approve. Shifts stay as they are until then.';
+    case 'APPROVED':
+      return `The exchange is complete. ${partiesLabel(t)} have swapped shifts.`;
+    case 'DECLINED':
+      return consentWithdrawn(t)
+        ? `${who} withdrew their agreement to this exchange. ${NOTHING_SWAPPED}`
+        : `${who} declined this exchange. ${NOTHING_SWAPPED}`;
+    case 'CANCELLED':
+      return `This exchange was withdrawn. ${NOTHING_SWAPPED}`;
+    case 'REJECTED':
+      return `A manager rejected this exchange. ${NOTHING_SWAPPED}`;
+    case 'EXPIRED':
+      return `This exchange expired before it was finished. ${NOTHING_SWAPPED}`;
+    case 'INVALIDATED':
+      return invalidatedSentence(t);
+  }
+}
+
+function invalidatedSentence(t: TradeDto): string {
+  return `${(t.resolutionReason && INVALIDATED_REASONS[t.resolutionReason]) ?? INVALIDATED_FALLBACK} ${NOTHING_SWAPPED}`;
 }

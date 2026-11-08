@@ -843,5 +843,40 @@ describe('trades API: approve and reject', () => {
       expect(await ctx.prisma.offer.count({ where: { shiftId: { in: [dueProposed.x] } } })).toBe(0);
       expect(await service.expireDue(new Date())).toBe(0);
     });
+
+    it('expireDue: one failing trade rolls back alone, the others still expire', async () => {
+      const service = app.get(TradesService);
+      await service.expireDue(new Date()); // drain trades other tests left due
+      const first = await proposedTrade();
+      const bad = await proposedTrade();
+      const last = await pendingTrade();
+      for (const t of [first, bad, last]) await makeDue(t.id);
+
+      const original = AuditService.prototype.record;
+      jest.spyOn(AuditService.prototype, 'record').mockImplementation(function (
+        this: AuditService,
+        ...args: Parameters<AuditService['record']>
+      ) {
+        if (args[1].action === 'trade.expired' && args[1].entityId === bad.id) {
+          throw new Error('boom on one trade');
+        }
+        return original.apply(this, args);
+      });
+      try {
+        expect(await service.expireDue(new Date())).toBe(2);
+      } finally {
+        jest.restoreAllMocks();
+      }
+      await expectExpiredCommitted(first.id, 2);
+      await expectExpiredCommitted(last.id, 3);
+      const row = await trade(bad.id);
+      expect(row.status).toBe('PROPOSED');
+      expect(row.version).toBe(1);
+      expect(await notificationsFor(anna.membershipId, 'TRADE_EXPIRED', bad.id)).toHaveLength(0);
+
+      // The next sweep picks the failed trade up again.
+      expect(await service.expireDue(new Date())).toBe(1);
+      await expectExpiredCommitted(bad.id, 2);
+    });
   });
 });

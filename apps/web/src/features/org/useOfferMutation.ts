@@ -27,7 +27,7 @@ export function useOfferMutation<T = unknown>(successNotice: string | null = nul
       setNotice(null);
     },
     onSuccess: (_data, v) => setNotice(v.notice ?? successNotice),
-    onError: (err, v) => setError(errorMessage(err, { candidate: v.candidate })),
+    onError: (err, v) => setError(errorMessage(err, { context: 'offer', candidate: v.candidate })),
     onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['offers'] }),

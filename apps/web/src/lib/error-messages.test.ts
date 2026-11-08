@@ -101,6 +101,19 @@ describe('errorMessage', () => {
     expect(errorMessage(err)).toBe('This person was deactivated. Reactivate them instead.');
   });
 
+  it('words TRADE_CONFLICT on an offer write as a shift held by an exchange', () => {
+    const err = new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } });
+    expect(errorMessage(err, { context: 'offer' })).toBe(
+      'This shift is in an exchange. Withdraw or finish the exchange first.',
+    );
+    expect(errorMessage(err, { context: 'trade' })).toMatch(/changed or is no longer available/);
+  });
+
+  it('keeps the offer copy for INVALID_TRANSITION in the offer context', () => {
+    const err = new ApiError(409, { error: { code: 'INVALID_TRANSITION', message: 'x' } });
+    expect(errorMessage(err, { context: 'offer' })).toBe('This offer is no longer open.');
+  });
+
   it('words INVALID_TRANSITION per context', () => {
     const err = new ApiError(409, {
       error: { code: 'INVALID_TRANSITION', message: 'server text' },

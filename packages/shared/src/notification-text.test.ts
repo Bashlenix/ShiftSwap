@@ -273,6 +273,39 @@ describe('notificationText', () => {
         `Mia Berg and Tom Klein want to exchange shifts (${T} ↔ ${G}). Please review.`,
       );
     });
+    it('says why an exchange was invalidated, neutral for an unknown or missing reason', () => {
+      const cases = [
+        ['SHIFT_CHANGED', 'a shift was changed'],
+        ['SHIFT_DELETED', 'a shift was removed'],
+        ['MEMBER_DEACTIVATED', 'one of the people is no longer active'],
+        ['RECHECK_FAILED', 'it no longer fits the scheduling rules'],
+      ] as const;
+      for (const [tradeReason, why] of cases) {
+        expect(text('TRADE_INVALIDATED', 'initiator', NAMES, { ...trade, tradeReason })).toBe(
+          `The exchange of your shift ${T} for ${G} is no longer possible because ${why}. You keep your shift.`,
+        );
+        expect(text('TRADE_INVALIDATED', 'manager', NAMES, { ...trade, tradeReason })).toBe(
+          `A shift exchange waiting for review (${T} ↔ ${G}) is no longer possible because ${why}.`,
+        );
+      }
+      expect(text('TRADE_INVALIDATED', 'counterparty', NAMES, trade)).toBe(
+        `The exchange of your shift ${T} for ${G} is no longer possible. You keep your shift.`,
+      );
+      expect(
+        text('TRADE_INVALIDATED', 'manager', NAMES, {
+          ...trade,
+          tradeReason: 'BOGUS' as unknown as 'SHIFT_CHANGED',
+        }),
+      ).toBe(`A shift exchange waiting for review (${T} ↔ ${G}) is no longer possible.`);
+    });
+    it('tells managers when the counterparty withdrew their agreement', () => {
+      expect(text('TRADE_DECLINED', 'manager', NAMES, trade)).toBe(
+        `Tom Klein withdrew their agreement to the exchange waiting for review (${T} ↔ ${G}). Nothing was swapped.`,
+      );
+      expect(text('TRADE_DECLINED', 'manager', {}, trade)).toBe(
+        `A shift exchange waiting for review (${T} ↔ ${G}) was withdrawn. Nothing was swapped.`,
+      );
+    });
     it('falls back without the incoming shift', () => {
       expect(text('TRADE_PROPOSED', 'counterparty', NAMES)).toBe('You have a new notification.');
     });

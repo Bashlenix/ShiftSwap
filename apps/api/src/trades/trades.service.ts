@@ -1,11 +1,9 @@
-import { Injectable } from '@nestjs/common';
-import {
-  ACTIVE_TRADE_STATUSES,
-  type ProposeTradeInput,
-  type TradeDto,
-  type TradeOptionDto,
-  type TradeReviewDto,
-  type TradeStatus,
+import { Injectable, Logger } from '@nestjs/common';
+import type {
+  ProposeTradeInput,
+  TradeDto,
+  TradeOptionDto,
+  TradeReviewDto,
 } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/domain-error';
@@ -16,7 +14,13 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OrgContext } from '../tenancy/org-context.decorator';
-import { activeTradeWhere, lockActiveTradesOf, lockMemberships, lockTrade } from './trade-locks';
+import {
+  ACTIVE_STATUSES,
+  activeTradeWhere,
+  lockActiveTradesOf,
+  lockMemberships,
+  lockTrade,
+} from './trade-locks';
 import {
   assertOwnShift,
   assertParty,
@@ -36,6 +40,7 @@ import {
   expireOrFlagIfExpired,
   expireTrade,
   findTradeDto,
+  invalidateTrade,
   lockTradeParties,
   notifyTradeAs,
   recheckTrade,
@@ -57,7 +62,6 @@ const OPTIONS_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
  * order, so in a very large org only the earliest 1000 shifts in the window are considered.
  */
 const OPTIONS_CANDIDATE_LIMIT = 1000;
-const ACTIVE = [...ACTIVE_TRADE_STATUSES] as TradeStatus[];
 
 const notColleagueShift = () =>
   new DomainError('VALIDATION_FAILED', 'Request validation failed', {
@@ -73,6 +77,8 @@ type PartyResolution = keyof typeof PARTY_RESOLUTIONS;
 
 @Injectable()
 export class TradesService {
+  private readonly logger = new Logger(TradesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -82,21 +88,37 @@ export class TradesService {
 
   /* ------------------------------------------------------------------ reads */
 
-  /** The caller's own trades (initiator or counterparty), newest first. */
+  /**
+   * The caller's own trades (initiator or counterparty), newest first: EVERY active one (they
+   * hold shifts and may need an action, so they must never fall off the list), then the newest
+   * finished ones while the total stays within MINE_LIMIT.
+   */
   async list(org: OrgContext): Promise<TradeDto[]> {
-    const rows = await this.prisma.tradeRequest.findMany({
-      where: {
-        organizationId: org.orgId,
-        OR: [
-          { initiatorMembershipId: org.membershipId },
-          { counterpartyMembershipId: org.membershipId },
-        ],
-      },
+    const mine = {
+      organizationId: org.orgId,
+      OR: [
+        { initiatorMembershipId: org.membershipId },
+        { counterpartyMembershipId: org.membershipId },
+      ],
+    } satisfies Prisma.TradeRequestWhereInput;
+    const orderBy = [{ createdAt: 'desc' }, { id: 'desc' }] as const;
+    const active = await this.prisma.tradeRequest.findMany({
+      where: { ...mine, status: { in: ACTIVE_STATUSES } },
       include: withNames,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: MINE_LIMIT,
+      orderBy: [...orderBy],
     });
-    return rows.map(toDto);
+    const finished = await this.prisma.tradeRequest.findMany({
+      where: { ...mine, status: { notIn: ACTIVE_STATUSES } },
+      include: withNames,
+      orderBy: [...orderBy],
+      take: Math.max(0, MINE_LIMIT - active.length),
+    });
+    return [...active, ...finished]
+      .sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+      )
+      .map(toDto);
   }
 
   /**
@@ -295,59 +317,75 @@ export class TradesService {
 
   /**
    * Counterparty consents. Eligibility is authoritative here: both final schedules are rechecked
-   * under the trade -> open offers -> shifts -> memberships locks. A shift that changed since the
-   * proposal, or now has an OPEN offer, is a TRADE_CONFLICT without a state change (Task 7 turns
-   * a changed shift into INVALIDATED).
+   * under the trade -> open offers -> shifts -> memberships locks. A shift that changed or was
+   * deleted since the proposal turns the trade INVALIDATED (committed; the initiator is told,
+   * the acting counterparty gets the 409) and answers 409 TRADE_CONFLICT after the commit, like
+   * approve. A shift that now has an OPEN offer is a TRADE_CONFLICT without a state change.
    */
   async accept(org: OrgContext, tradeId: string, version: number): Promise<TradeDto> {
     const now = new Date();
-    await runExpiring(this.prisma, async (tx) => {
-      const trade = await lockTrade(tx, org.orgId, tradeId);
-      assertParty(org, trade, 'counterparty');
-      if (await expireOrFlagIfExpired(tx, this.audit, this.notifications, trade, now)) {
-        return TRADE_IS_EXPIRED;
-      }
-      if (trade.status === 'PENDING_MANAGER_APPROVAL') return; // idempotent repeat
-      assertVersion(trade.version, version);
-      assertTradeTransition(trade.status, 'PENDING_MANAGER_APPROVAL');
+    const outcome = await runExpiring(
+      this.prisma,
+      async (tx): Promise<'accepted' | 'changed' | typeof TRADE_IS_EXPIRED> => {
+        const trade = await lockTrade(tx, org.orgId, tradeId);
+        assertParty(org, trade, 'counterparty');
+        if (await expireOrFlagIfExpired(tx, this.audit, this.notifications, trade, now)) {
+          return TRADE_IS_EXPIRED;
+        }
+        if (trade.status === 'PENDING_MANAGER_APPROVAL') return 'accepted'; // idempotent repeat
+        assertVersion(trade.version, version);
+        assertTradeTransition(trade.status, 'PENDING_MANAGER_APPROVAL');
 
-      const { match, openOffers } = await lockTradeParties(tx, org, trade);
-      if (!match.ok) throw conflict('A shift in this exchange has changed since it was proposed');
-      const parties = match.parties;
-      if (openOffers > 0) throw conflict('One of these shifts is now offered');
-      const check = await recheckTrade(this.loader, tx, org, parties);
-      if (!check.ready) throw ineligible(check);
+        const { match, openOffers } = await lockTradeParties(tx, org, trade);
+        if (!match.ok) {
+          // Committed, then 409 below: throwing here would roll the invalidation back.
+          await invalidateTrade(tx, this.audit, this.notifications, org, trade, match.reason, now);
+          return 'changed';
+        }
+        const parties = match.parties;
+        if (openOffers > 0) throw conflict('One of these shifts is now offered');
+        const check = await recheckTrade(this.loader, tx, org, parties);
+        if (!check.ready) throw ineligible(check);
 
-      const after = await tx.tradeRequest.update({
-        where: { id: tradeId },
-        data: {
-          status: 'PENDING_MANAGER_APPROVAL',
-          counterpartyConsentedAt: now,
-          version: { increment: 1 },
-        },
-      });
-      await this.audit.record(tx, {
-        orgId: org.orgId,
-        actorMembershipId: org.membershipId,
-        action: 'trade.accepted',
-        entityType: 'trade',
-        entityId: tradeId,
-        before: tradeSnapshot(trade),
-        after: tradeSnapshot(after),
-      });
-      await notifyTradeAs(
-        this.notifications,
-        tx,
-        org,
-        'TRADE_ACCEPTED',
-        { ...after, ...parties },
-        { initiator: true, managers: await this.notifications.managerIds(tx, org.orgId) },
-      );
-    });
+        const after = await tx.tradeRequest.update({
+          where: { id: tradeId },
+          data: {
+            status: 'PENDING_MANAGER_APPROVAL',
+            counterpartyConsentedAt: now,
+            version: { increment: 1 },
+          },
+        });
+        await this.audit.record(tx, {
+          orgId: org.orgId,
+          actorMembershipId: org.membershipId,
+          action: 'trade.accepted',
+          entityType: 'trade',
+          entityId: tradeId,
+          before: tradeSnapshot(trade),
+          after: tradeSnapshot(after),
+        });
+        await notifyTradeAs(
+          this.notifications,
+          tx,
+          org,
+          'TRADE_ACCEPTED',
+          { ...after, ...parties },
+          { initiator: true, managers: await this.notifications.managerIds(tx, org.orgId) },
+        );
+        return 'accepted';
+      },
+    );
+    if (outcome === 'changed') {
+      throw conflict('A shift in this exchange has changed, so the exchange was cancelled');
+    }
     return findTradeDto(this.prisma, org, tradeId);
   }
 
-  /** Counterparty says no: PROPOSED -> DECLINED; the initiator is told. */
+  /**
+   * Counterparty says no: PROPOSED -> DECLINED, or withdraws the consent they gave while it waits
+   * for a manager: PENDING -> DECLINED. The initiator is told; the managers too if it was PENDING
+   * (the exchange leaves their review list).
+   */
   async decline(org: OrgContext, tradeId: string, version: number): Promise<TradeDto> {
     const now = new Date();
     await runExpiring(this.prisma, async (tx) => {
@@ -360,8 +398,10 @@ export class TradesService {
       assertVersion(trade.version, version);
       assertTradeTransition(trade.status, 'DECLINED');
       const after = await this.resolveByParty(tx, org, trade, 'DECLINE', now);
+      const wasPending = trade.status === 'PENDING_MANAGER_APPROVAL';
       await notifyTradeAs(this.notifications, tx, org, 'TRADE_DECLINED', after, {
         initiator: true,
+        managers: wasPending ? await this.notifications.managerIds(tx, org.orgId) : [],
       });
     });
     return findTradeDto(this.prisma, org, tradeId);
@@ -392,32 +432,42 @@ export class TradesService {
   /* ------------------------------------------------------------------ expiry */
 
   /**
-   * Batch expiry (scheduler), across orgs like OffersService.expireDue: locks due active trades
-   * with FOR UPDATE SKIP LOCKED (ascending id; a trade in the middle of an approve is skipped
-   * and left to the next sweep or lazy expiry), expires each with audit and notifications.
-   * Takes no shift or membership locks: assignments never change on expiry.
+   * Batch expiry (scheduler), across orgs. Unlike OffersService.expireDue (one transaction), it
+   * reads the due active trade ids (ascending), then expires each in ITS OWN transaction: the row
+   * is re-locked with FOR UPDATE SKIP LOCKED (a trade in the middle of an approve is skipped and left to the next
+   * sweep or lazy expiry), re-checked, and expired with audit and notifications. A row that
+   * throws is logged and skipped; the trades already expired stay committed. Takes no shift or
+   * membership locks: assignments never change on expiry.
    */
   async expireDue(now: Date): Promise<number> {
-    return this.prisma.$transaction(async (tx) => {
-      const due = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "trade_requests"
-         WHERE status = ANY(${ACTIVE}::"TradeStatus"[]) AND expires_at <= ${now}
-         ORDER BY id FOR UPDATE SKIP LOCKED`;
-      if (due.length === 0) return 0;
-      const rows = await tx.tradeRequest.findMany({
-        where: { id: { in: due.map((r) => r.id) } },
-        orderBy: { id: 'asc' },
-      });
-      const managersByOrg = new Map<string, string[]>();
-      let expiredCount = 0;
-      for (const row of rows) {
-        // Per-row guard: never let one odd row roll back the whole cross-org sweep.
-        if (!isActiveTrade(row.status) || row.expiresAt > now) continue;
-        await expireTrade(tx, this.audit, this.notifications, row, now, managersByOrg);
-        expiredCount += 1;
-      }
-      return expiredCount;
+    const due = await this.prisma.tradeRequest.findMany({
+      where: { status: { in: ACTIVE_STATUSES }, expiresAt: { lte: now } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
     });
+    const managersByOrg = new Map<string, string[]>();
+    let expiredCount = 0;
+    for (const { id } of due) {
+      try {
+        const expired = await this.prisma.$transaction(async (tx) => {
+          const locked = await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM "trade_requests" WHERE id = ${id} FOR UPDATE SKIP LOCKED`;
+          if (locked.length === 0) return false;
+          const row = await tx.tradeRequest.findUniqueOrThrow({ where: { id } });
+          // Per-row guard: it may have been resolved or extended since the id read.
+          if (!isActiveTrade(row.status) || row.expiresAt > now) return false;
+          await expireTrade(tx, this.audit, this.notifications, row, now, managersByOrg);
+          return true;
+        });
+        if (expired) expiredCount += 1;
+      } catch (err) {
+        this.logger.error(
+          `Trade expiry failed for ${id}; skipped until the next sweep`,
+          err instanceof Error ? err.stack : String(err),
+        );
+      }
+    }
+    return expiredCount;
   }
 
   /* ------------------------------------------------------------------ helpers */

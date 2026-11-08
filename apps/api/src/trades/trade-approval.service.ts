@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import type { RuleCode, TradeCheck, TradeDto, TradeResolutionReason } from '@shiftswap/shared';
+import type { TradeCheck, TradeDto } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/domain-error';
 import { assertSelfApprovalAllowed } from '../common/self-approval';
-import type { Prisma, TradeRequest } from '../generated/prisma/client';
+import type { Prisma } from '../generated/prisma/client';
 import { EligibilityLoader } from '../matching/eligibility-loader';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,6 +15,7 @@ import { assertTradeTransition } from './trade-state';
 import {
   expireOrFlagIfExpired,
   findTradeDto,
+  invalidateTrade,
   lockTradeParties,
   notifyTradeAs,
   recheckTrade,
@@ -25,10 +26,6 @@ import {
 import type { ShiftWithSkills } from './trade-views';
 
 type Tx = Prisma.TransactionClient;
-type InvalidationReason = Extract<
-  TradeResolutionReason,
-  'SHIFT_CHANGED' | 'SHIFT_DELETED' | 'RECHECK_FAILED'
->;
 
 /**
  * What the approve transaction decided. `changed` and `ineligible` have already COMMITTED the
@@ -88,7 +85,7 @@ export class TradeApprovalService {
 
         const { match, openOffers } = await lockTradeParties(tx, org, trade);
         if (!match.ok) {
-          await this.invalidate(tx, org, trade, match.reason, now);
+          await invalidateTrade(tx, this.audit, this.notifications, org, trade, match.reason, now);
           return { kind: 'changed' };
         }
         const parties = match.parties;
@@ -96,10 +93,21 @@ export class TradeApprovalService {
 
         const check = await recheckTrade(this.loader, tx, org, parties);
         if (!check.ready) {
-          await this.invalidate(tx, org, trade, 'RECHECK_FAILED', now, {
-            initiator: check.initiator.failedRules,
-            counterparty: check.counterparty.failedRules,
-          });
+          await invalidateTrade(
+            tx,
+            this.audit,
+            this.notifications,
+            org,
+            trade,
+            'RECHECK_FAILED',
+            now,
+            {
+              failedRules: {
+                initiator: check.initiator.failedRules,
+                counterparty: check.counterparty.failedRules,
+              },
+            },
+          );
           return { kind: 'ineligible', check };
         }
 
@@ -186,43 +194,6 @@ export class TradeApprovalService {
       });
     });
     return findTradeDto(this.prisma, org, tradeId);
-  }
-
-  /**
-   * PENDING -> INVALIDATED inside the approve transaction: audited, and both people plus the
-   * managers are told (the trade was PENDING). Assignments stay as they are.
-   */
-  private async invalidate(
-    tx: Tx,
-    org: OrgContext,
-    trade: TradeRequest,
-    reason: InvalidationReason,
-    now: Date,
-    failedRules?: { initiator: RuleCode[]; counterparty: RuleCode[] },
-  ): Promise<void> {
-    assertTradeTransition(trade.status, 'INVALIDATED');
-    const after = await resolveTrade(
-      tx,
-      this.audit,
-      org,
-      trade,
-      { status: 'INVALIDATED', reason, audit: 'trade.invalidated' },
-      now,
-      { reason, ...(failedRules ? { failedRules } : {}) },
-    );
-    await notifyTradeAs(
-      this.notifications,
-      tx,
-      org,
-      'TRADE_INVALIDATED',
-      after,
-      {
-        initiator: true,
-        counterparty: true,
-        managers: await this.notifications.managerIds(tx, org.orgId),
-      },
-      { tradeReason: reason },
-    );
   }
 
   /** Moves one locked shift from `from` to `to`; exactly one row or the whole swap rolls back. */

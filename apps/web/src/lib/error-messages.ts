@@ -6,12 +6,13 @@ const GENERIC = 'Something went wrong. Please try again.';
 /**
  * `candidate` is set where a manager reads the error about someone else (approving a
  * colleague), so INELIGIBLE names them instead of saying "You". `context` words
- * INVALID_TRANSITION for the Members screen / assigning a shift / a trade; default is the offer
- * copy. `parties` names both people of a trade so a manager sees whose rules failed.
+ * INVALID_TRANSITION for the Members screen / assigning a shift / a trade (default and `offer`:
+ * the offer copy), and TRADE_CONFLICT for an offer write (the shift is held by an exchange).
+ * `parties` names both people of a trade so a manager sees whose rules failed.
  */
 export interface ErrorMessageOptions {
   candidate?: string;
-  context?: 'member' | 'shift-assign' | 'trade';
+  context?: 'member' | 'shift-assign' | 'trade' | 'offer';
   parties?: { initiator: string; counterparty: string };
 }
 
@@ -39,6 +40,8 @@ export function errorMessage(err: unknown, opts: ErrorMessageOptions = {}): stri
     case 'VERSION_CONFLICT':
       return 'This was changed by someone else. The page has been refreshed.';
     case 'TRADE_CONFLICT':
+      if (opts.context === 'offer')
+        return 'This shift is in an exchange. Withdraw or finish the exchange first.';
       return 'This exchange changed or is no longer available. The page has been refreshed. Nothing was swapped.';
     case 'TRADE_INELIGIBLE': {
       const base = 'This exchange no longer works with the scheduling rules.';

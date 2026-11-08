@@ -364,8 +364,8 @@ model TradeRequest {
   /// The shift the initiator receives (owned by the counterparty at proposal time).
   counterpartyShiftId      String       @map("counterparty_shift_id")
   counterpartyShift        Shift        @relation("TradeCounterpartyShift", fields: [counterpartyShiftId], references: [id], onDelete: Restrict)
-  /// Shift versions both people consented to; a different version at approval = the shift changed.
-  /// Shift version at consent; advanced only by cosmetic (non-material) edits under the trade lock.
+  /// Shift version at consent; advanced only when exactly one behind by cosmetic edits under the
+  /// trade lock; any other difference at approval means the shift changed.
   initiatorShiftVersion    Int          @map("initiator_shift_version")
   counterpartyShiftVersion Int          @map("counterparty_shift_version")
   status                   TradeStatus  @default(PROPOSED)

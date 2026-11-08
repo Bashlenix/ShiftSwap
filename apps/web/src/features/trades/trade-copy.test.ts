@@ -1,7 +1,7 @@
 import { TRADE_STATUSES } from '@shiftswap/shared';
 import { describe, expect, it } from 'vitest';
 import { statusSentence, TRADE_BADGES } from './trade-copy';
-import { incoming, trade } from './test-fixtures';
+import { hours, incoming, trade } from './test-fixtures';
 
 describe('trade copy', () => {
   it('has a badge for every status', () => {
@@ -19,6 +19,36 @@ describe('trade copy', () => {
     [trade({ status: 'DECLINED', resolutionReason: 'DECLINED' }), /declined/i],
   ])('sentence %#', (t, re) => {
     expect(statusSentence(t, 'mem-1')).toMatch(re);
+  });
+
+  it('says the counterparty withdrew their agreement when they declined after consenting', () => {
+    const done = {
+      status: 'DECLINED',
+      resolutionReason: 'DECLINED',
+      counterpartyConsentedAt: hours(-1),
+    } as const;
+    expect(statusSentence(trade(done), 'mem-1')).toMatch(
+      /^Ben withdrew their agreement to this exchange\. Nothing was swapped/,
+    );
+    expect(statusSentence(incoming(done), 'mem-1')).toMatch(
+      /^You withdrew your agreement to this exchange\. Nothing was swapped/,
+    );
+  });
+
+  it('names both people, never "you", for someone who is not part of the trade', () => {
+    const others = {
+      initiatorMembershipId: 'mem-2',
+      initiatorName: 'Ana',
+      counterpartyMembershipId: 'mem-3',
+    } as const;
+    expect(statusSentence(trade(others), 'mem-1')).toBe(
+      'Waiting for Ben to accept or decline. Shifts do not change until a manager approves.',
+    );
+    expect(statusSentence(trade({ ...others, status: 'APPROVED' }), 'mem-1')).toBe(
+      'The exchange is complete. Ana and Ben have swapped shifts.',
+    );
+    for (const status of ['PENDING_MANAGER_APPROVAL', 'DECLINED', 'CANCELLED'] as const)
+      expect(statusSentence(trade({ ...others, status }), 'mem-1')).not.toMatch(/\byou/i);
   });
 
   it.each([
