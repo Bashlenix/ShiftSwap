@@ -1,4 +1,6 @@
-export type Preference = 'PREFERRED' | 'NEUTRAL' | 'AVOID';
+import type { Preference } from '@shiftswap/shared';
+
+export type { Preference };
 
 const PREFERENCE_POINTS: Record<Preference, number> = { PREFERRED: 40, NEUTRAL: 20, AVOID: 0 };
 const HEADROOM_MAX = 40;
@@ -26,7 +28,9 @@ export function scoreCandidate(input: ScoreInput): ScoreResult {
 }
 
 /** Score desc, null scores last, ties by earlier createdAt. Returns a new array. */
-export function rankByScore<T extends { createdAt: Date; score: { total: number } | null }>(items: T[]): T[] {
+export function rankByScore<T extends { createdAt: Date; score: { total: number } | null }>(
+  items: T[],
+): T[] {
   return [...items].sort((a, b) => {
     if (a.score === null && b.score !== null) return 1;
     if (a.score !== null && b.score === null) return -1;

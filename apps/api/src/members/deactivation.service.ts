@@ -16,6 +16,8 @@ import { OffersService } from '../offers/offers.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SHIFT_INCLUDE, toAuditSnapshot } from '../shifts/shift-mapper';
 import type { OrgContext } from '../tenancy/org-context.decorator';
+import { TradeLifecycle } from '../trades/trade-lifecycle';
+import { activeTradeIdsOfMember, lockActiveTradesOfMember } from '../trades/trade-locks';
 import { lockMemberAndAdmins, lockOpenInvites } from './admin-locks';
 import { toMemberDto } from './members.service';
 
@@ -44,13 +46,15 @@ interface Affected {
 /**
  * Member deactivation with offer conversion (FR-15, SDD §17) and reactivation.
  *
- * Lock order invite -> offer -> shift -> membership (SDD §25): the member's open invites are
- * locked first (accepting an invite locks invite -> membership), then the affected rows are
+ * Lock order trade_requests -> invite -> offer -> shift -> membership (SDD §25): the member's
+ * active trades are locked first, then their open invites (accepting an invite locks invite ->
+ * membership), then the affected rows are
  * read unlocked and locked (offers ascending, shifts ascending, then target + active admins in
  * one ordered statement), then read again. A row that appeared in between (e.g. a claim
  * committed by the member) is not locked yet, so the transaction is retried before anything is
  * written. Once the membership row is held, approve/accept/claim for the member block on it
- * and afterwards see the member as DEACTIVATED.
+ * and afterwards see the member as DEACTIVATED. The member's active trades are INVALIDATED
+ * (MEMBER_DEACTIVATED); the other party keeps their shift and no offer is created for it.
  */
 @Injectable()
 export class DeactivationService {
@@ -59,6 +63,7 @@ export class DeactivationService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly offers: OffersService,
+    private readonly trades: TradeLifecycle,
   ) {}
 
   /**
@@ -157,8 +162,9 @@ export class DeactivationService {
     now: Date,
     selfDeletion: boolean,
   ): Promise<DeactivationResult | typeof RETRY> {
-    // 1. Open invites first; then an unlocked read of the affected set and the
-    //    offer -> shift -> membership locks.
+    // 1. Active trades first, then open invites; then an unlocked read of the affected set and
+    //    the offer -> shift -> membership locks.
+    const lockedTrades = await lockActiveTradesOfMember(tx, org.orgId, membershipId);
     await lockOpenInvites(tx, org.orgId, membershipId);
     const seen = await this.readAffected(tx, org.orgId, membershipId, now);
     const lockedOffers = sortedUnique(seen.offers.map((o) => o.id));
@@ -195,6 +201,26 @@ export class DeactivationService {
     ) {
       return RETRY;
     }
+    // A trade proposed with the member after the trade lock is committed by now (propose locks
+    // the membership): not held -> retry.
+    if (
+      !isSubset(
+        await activeTradeIdsOfMember(tx, org.orgId, membershipId),
+        lockedTrades.map((t) => t.id),
+      )
+    ) {
+      return RETRY;
+    }
+
+    // (e) Invalidate the member's active trades before any shift moves, so the reposts below
+    //     never meet an active trade and both parties (the member still ACTIVE) are told.
+    const invalidatedTrades = await this.trades.invalidateForMember(
+      tx,
+      org.orgId,
+      lockedTrades,
+      org.membershipId,
+      now,
+    );
 
     const giveAways = current.offers.filter(
       (o) => o.kind === 'GIVE_AWAY' && o.ownerId === membershipId,
@@ -240,7 +266,7 @@ export class DeactivationService {
       entityId: membershipId,
       before: { status: 'ACTIVE' },
       after: { status: 'DEACTIVATED' },
-      metadata: { ...counts },
+      metadata: { ...counts, invalidatedTrades },
     });
 
     // Notifications last, so eligibility already sees the member DEACTIVATED and shifts free.

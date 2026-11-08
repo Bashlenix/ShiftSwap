@@ -9,6 +9,7 @@ type Params = {
   orgId: string;
   shiftId: string;
   offerId: string;
+  tradeId: string;
   id: string;
   membershipId: string;
   skillId: string;
@@ -59,6 +60,7 @@ interface Fixture {
     shiftId: string;
     offerId: string;
     acceptanceId: string;
+    tradeId: string;
     unavailId: string;
     skillId: string;
     employeeId: string;
@@ -88,6 +90,7 @@ describe('tenancy and permission sweep', () => {
     orgId: f.a.orgId,
     shiftId: '',
     offerId: '',
+    tradeId: '',
     id: '',
     membershipId: '',
     skillId: '',
@@ -143,6 +146,34 @@ describe('tenancy and permission sweep', () => {
     return { params: { ...base(), offerId }, body: body?.(offerId) } satisfies Req;
   };
   const swap = (fn: (req: Req, f: Fixture) => Req): Variant['mutate'] => fn;
+  /**
+   * Employee gives a fresh shift, employee2 gives one back: a PROPOSED trade, version 1 (or one
+   * employee2 already accepted when `pending`).
+   */
+  const mkTrade = async (pending = false) => {
+    const x = await mkShift(f.a.employeeId);
+    const y = await mkShift(f.a.employee2Id);
+    const trade = await ctx.prisma.tradeRequest.create({
+      data: {
+        organizationId: f.a.orgId,
+        initiatorMembershipId: f.a.employeeId,
+        counterpartyMembershipId: f.a.employee2Id,
+        initiatorShiftId: x.id,
+        counterpartyShiftId: y.id,
+        initiatorShiftVersion: x.version,
+        counterpartyShiftVersion: y.version,
+        expiresAt: new Date(x.startAt.getTime() - 2 * 3600_000),
+        ...(pending
+          ? { status: 'PENDING_MANAGER_APPROVAL' as const, counterpartyConsentedAt: new Date() }
+          : {}),
+      },
+    });
+    return { params: { ...base(), tradeId: trade.id }, body: { version: 1 } } satisfies Req;
+  };
+  const tradeB: Variant = {
+    name: 'tradeId of org B',
+    mutate: (r, fx) => ({ ...r, params: { ...r.params, tradeId: fx.b.tradeId } }),
+  };
   const offerB: Variant = {
     name: 'offerId of org B',
     mutate: swap((r, fx) => ({ ...r, params: { ...r.params, offerId: fx.b.offerId } })),
@@ -531,6 +562,101 @@ describe('tenancy and permission sweep', () => {
       foreign: [offerB],
     },
     {
+      route: 'POST orgs/:orgId/trades',
+      actor: 'employee',
+      expected: 201,
+      managerOnly: false,
+      setup: async (fx) => ({
+        params: base(),
+        body: {
+          myShiftId: (await mkShift(fx.a.employeeId)).id,
+          theirShiftId: (await mkShift(fx.a.employee2Id)).id,
+        },
+      }),
+      foreign: [
+        {
+          name: 'myShiftId of org B',
+          mutate: (r, fx) => ({ ...r, body: { ...r.body, myShiftId: fx.b.shiftId } }),
+        },
+        {
+          name: 'theirShiftId of org B',
+          mutate: (r, fx) => ({ ...r, body: { ...r.body, theirShiftId: fx.b.shiftId } }),
+        },
+      ],
+    },
+    {
+      route: 'GET orgs/:orgId/trades',
+      actor: 'employee',
+      expected: 200,
+      managerOnly: false,
+      setup: async () => ({ params: base(), query: '?scope=mine' }),
+      foreign: [],
+    },
+    {
+      route: 'GET orgs/:orgId/trades/options',
+      actor: 'employee',
+      expected: 200,
+      managerOnly: false,
+      setup: async (fx) => ({
+        params: base(),
+        query: `?shiftId=${(await mkShift(fx.a.employeeId)).id}`,
+      }),
+      foreign: [
+        {
+          name: 'shiftId of org B',
+          mutate: (r, fx) => ({ ...r, query: `?shiftId=${fx.b.shiftId}` }),
+        },
+      ],
+    },
+    {
+      route: 'GET orgs/:orgId/trades/:tradeId',
+      actor: 'manager',
+      expected: 200,
+      managerOnly: false,
+      setup: () => mkTrade(),
+      foreign: [tradeB],
+    },
+    {
+      route: 'POST orgs/:orgId/trades/:tradeId/accept',
+      actor: 'employee2',
+      expected: 200,
+      managerOnly: false,
+      setup: () => mkTrade(),
+      foreign: [tradeB],
+    },
+    {
+      route: 'POST orgs/:orgId/trades/:tradeId/decline',
+      actor: 'employee2',
+      expected: 200,
+      managerOnly: false,
+      setup: () => mkTrade(),
+      foreign: [tradeB],
+    },
+    {
+      route: 'POST orgs/:orgId/trades/:tradeId/approve',
+      actor: 'manager',
+      expected: 200,
+      managerOnly: true,
+      setup: () => mkTrade(true),
+      foreign: [tradeB],
+    },
+    {
+      route: 'POST orgs/:orgId/trades/:tradeId/reject',
+      actor: 'manager',
+      expected: 200,
+      managerOnly: true,
+      setup: () => mkTrade(true),
+      foreign: [tradeB],
+    },
+    {
+      route: 'POST orgs/:orgId/trades/:tradeId/cancel',
+      actor: 'employee',
+      expected: 200,
+      managerOnly: false,
+      setup: () => mkTrade(),
+      foreign: [tradeB],
+    },
+    {
       route: 'GET orgs/:orgId/audit',
       actor: 'manager',
       expected: 200,
@@ -641,6 +767,21 @@ describe('tenancy and permission sweep', () => {
         status: 'PENDING',
       },
     });
+    const bShift2 = await prisma.shift.create({
+      data: { organizationId: orgB.orgId, assignedMembershipId: bMgr.membershipId, ...nextSlot() },
+    });
+    const bTrade = await prisma.tradeRequest.create({
+      data: {
+        organizationId: orgB.orgId,
+        initiatorMembershipId: bMgr.membershipId,
+        counterpartyMembershipId: bEmp.membershipId,
+        initiatorShiftId: bShift2.id,
+        counterpartyShiftId: bShift.id,
+        initiatorShiftVersion: bShift2.version,
+        counterpartyShiftVersion: bShift.version,
+        expiresAt: new Date(bShift.startAt.getTime() - 2 * 3600_000),
+      },
+    });
     const un = (orgId: string, membershipId: string) =>
       prisma.unavailability.create({
         data: { organizationId: orgId, membershipId, ...nextSlot() },
@@ -660,6 +801,7 @@ describe('tenancy and permission sweep', () => {
         shiftId: bShift.id,
         offerId: bOffer.id,
         acceptanceId: bAcc.id,
+        tradeId: bTrade.id,
         unavailId: (await un(orgB.orgId, bEmp.membershipId)).id,
         skillId: bSkill.id,
         employeeId: bEmp.membershipId,
@@ -682,6 +824,7 @@ describe('tenancy and permission sweep', () => {
       .replace(':orgId', req.params.orgId)
       .replace(':shiftId', req.params.shiftId)
       .replace(':offerId', req.params.offerId)
+      .replace(':tradeId', req.params.tradeId)
       .replace(':membershipId', req.params.membershipId)
       .replace(':skillId', req.params.skillId)
       .replace(':id', req.params.id);

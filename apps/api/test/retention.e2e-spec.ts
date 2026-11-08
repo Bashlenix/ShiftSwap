@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import type { TradeStatus } from '../src/generated/prisma/client';
 import { RetentionError, RetentionService } from '../src/retention/retention.service';
 import { createTestApp, makeMember, makeOrg, type TestCtx } from './helpers/test-app';
 
@@ -75,15 +76,50 @@ describe('retention purge (SDD §27)', () => {
     const keptNotifs: string[] = [];
     const keptUnavail: string[] = [];
     const keptAudit: bigint[] = [];
+    const keptTrades: string[] = [];
 
     for (const { orgId } of orgs) {
       const a = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', withLogin: false });
       const b = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', withLogin: false });
-      goneShifts.push(await seedShift(orgId, a.membershipId, b.membershipId, before(shiftCutoff)));
-      goneShifts.push(
-        await seedShift(orgId, a.membershipId, b.membershipId, before(shiftCutoff), now),
+      const gone1 = await seedShift(orgId, a.membershipId, b.membershipId, before(shiftCutoff));
+      const gone2 = await seedShift(
+        orgId,
+        a.membershipId,
+        b.membershipId,
+        before(shiftCutoff),
+        now,
       );
-      keptShifts.push(await seedShift(orgId, a.membershipId, b.membershipId, shiftCutoff));
+      const kept = await seedShift(orgId, a.membershipId, b.membershipId, shiftCutoff);
+      goneShifts.push(gone1, gone2);
+      keptShifts.push(kept);
+
+      // Trades: a purged shift on either side takes the trade with it, whatever its status;
+      // a trade between two kept shifts stays.
+      const keptBare = await ctx.prisma.shift.create({
+        data: {
+          organizationId: orgId,
+          startAt: new Date(shiftCutoff.getTime() + 3_600_000),
+          endAt: new Date(shiftCutoff.getTime() + 7_200_000),
+          assignedMembershipId: b.membershipId,
+        },
+      });
+      const trade = (initiatorShiftId: string, counterpartyShiftId: string, status: TradeStatus) =>
+        ctx.prisma.tradeRequest.create({
+          data: {
+            organizationId: orgId,
+            initiatorMembershipId: a.membershipId,
+            counterpartyMembershipId: b.membershipId,
+            initiatorShiftId,
+            counterpartyShiftId,
+            initiatorShiftVersion: 1,
+            counterpartyShiftVersion: 1,
+            status,
+            expiresAt: shiftCutoff,
+          },
+        });
+      await trade(gone1, kept, 'EXPIRED');
+      await trade(kept, gone2, 'PROPOSED');
+      keptTrades.push((await trade(kept, keptBare.id, 'APPROVED')).id);
 
       const audit = (createdAt: Date) =>
         ctx.prisma.auditLog.create({
@@ -129,6 +165,7 @@ describe('retention purge (SDD §27)', () => {
     const counts = await retention.purge(now);
     expect(counts).toEqual({
       shifts: 4,
+      trades: 4,
       offers: 4,
       acceptances: 4,
       auditLogs: 2,
@@ -148,8 +185,21 @@ describe('retention purge (SDD §27)', () => {
     expect(await ctx.prisma.notification.count({ where: { id: { in: keptNotifs } } })).toBe(2);
     expect(await ctx.prisma.unavailability.count({ where: { id: { in: keptUnavail } } })).toBe(2);
 
+    expect(await ctx.prisma.tradeRequest.count({ where: { id: { in: keptTrades } } })).toBe(2);
+    expect(
+      await ctx.prisma.tradeRequest.count({
+        where: {
+          OR: [
+            { initiatorShiftId: { in: goneShifts } },
+            { counterpartyShiftId: { in: goneShifts } },
+          ],
+        },
+      }),
+    ).toBe(0);
+
     expect(await retention.purge(now)).toEqual({
       shifts: 0,
+      trades: 0,
       offers: 0,
       acceptances: 0,
       auditLogs: 0,

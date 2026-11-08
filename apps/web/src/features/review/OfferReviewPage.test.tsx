@@ -62,6 +62,7 @@ function setup(d: unknown) {
     if (path.includes('/members'))
       return Promise.resolve([{ id: 'm1', displayName: 'Anna Beck', status: 'ACTIVE' }]);
     if (path.includes('/skills')) return Promise.resolve([{ id: 'sk1', name: 'Barista' }]);
+    if (path.includes('/trades?scope=review')) return Promise.resolve([]);
     return Promise.reject(new Error('unexpected ' + path));
   });
   apiSend.mockResolvedValue({});
@@ -98,6 +99,8 @@ describe('OfferReviewPage', () => {
     expect(within(row).getByText('Tue 10 Nov, 09:00–13:00')).toBeVisible();
     expect(within(row).getByText('2')).toBeVisible();
     expect(apiFetch).toHaveBeenCalledWith('/api/v1/orgs/org-1/offers?scope=review');
+    expect(screen.getByRole('heading', { level: 1, name: 'Review' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Ready to approve' })).toBeVisible();
   });
 
   it('shows the exact score breakdown and an Approve button per eligible candidate', async () => {
@@ -215,7 +218,10 @@ describe('OfferReviewPage', () => {
       MANAGER_ORG,
       '/orgs/org-1/review/o1',
     );
-    const heading = await screen.findByRole('heading', { level: 2 });
+    const heading = await screen.findByRole('heading', {
+      level: 2,
+      name: 'Tue 10 Nov, 09:00–13:00',
+    });
     await waitFor(() => expect(heading).toHaveFocus());
     await userEvent.click(await screen.findByRole('button', { name: 'Approve Lukas Wolf' }));
     expect(await screen.findByText('Approved Lukas Wolf.')).toBeVisible();

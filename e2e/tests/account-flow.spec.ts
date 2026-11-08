@@ -1,6 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { PASSWORD, logIn, paceSignIn } from './helpers';
+import { expectNoSeriousAxeViolations, logIn, paceSignIn, PASSWORD } from './helpers';
 
 // Each case signs up its own user, so nothing here touches the seeded demo data.
 test.describe.configure({ mode: 'serial' });
@@ -30,10 +29,7 @@ test('Case A: a user without organisations deletes the account', async ({ page }
 
   await page.getByRole('link', { name: 'Account', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Your account' })).toBeVisible();
-  const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? '')),
-  ).toEqual([]);
+  await expectNoSeriousAxeViolations(page);
 
   await page.getByRole('button', { name: 'Delete account…' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Delete your account?' });

@@ -5,6 +5,8 @@ export const PREFERENCE_VALUES = ['PREFERRED', 'AVOID'] as const;
 
 export type PreferenceSlot = (typeof PREFERENCE_SLOTS)[number];
 export type PreferenceValue = (typeof PREFERENCE_VALUES)[number];
+/** A person's stance on a time slot; NEUTRAL = no stored entry. */
+export type Preference = PreferenceValue | 'NEUTRAL';
 
 export interface PreferenceEntry {
   /** 0 = Monday … 6 = Sunday. */

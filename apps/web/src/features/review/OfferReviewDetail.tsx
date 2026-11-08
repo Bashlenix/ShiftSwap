@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { RULE_LABELS, type OfferDetailDto } from '@shiftswap/shared';
+import type { OfferDetailDto } from '@shiftswap/shared';
 import { useEffect, useRef } from 'react';
 import { Feedback } from '../../components/Feedback';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/ui/button';
 import { apiFetch } from '../../lib/api';
+import { ruleLabels } from '../../lib/error-messages';
 import { formatShiftTime } from '../../lib/format';
 import { orgApi, useOrg } from '../org/useOrg';
 import { useOfferMutation } from '../org/useOfferMutation';
@@ -79,7 +80,7 @@ export function OfferReviewDetail({ offerId }: { offerId: string }) {
                   )}
                   {!a.recheck.eligible && (
                     <span className="text-sm text-amber-900">
-                      {`Not eligible now: ${a.recheck.failedRules.map((r) => RULE_LABELS[r] ?? r).join(', ')}`}
+                      {`Not eligible now: ${ruleLabels(a.recheck.failedRules)}`}
                     </span>
                   )}
                 </>

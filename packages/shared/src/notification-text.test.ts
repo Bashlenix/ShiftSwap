@@ -13,6 +13,8 @@ const NAMES: Required<NotificationNames> = {
   owner: 'Mia Berg',
   selected: 'Tom Klein',
   subject: 'Anna Roth',
+  initiator: 'Mia Berg',
+  counterparty: 'Tom Klein',
 };
 const n = (
   type: NotificationType,
@@ -236,5 +238,109 @@ describe('notificationText', () => {
         'Europe/Berlin',
       ),
     ).toBe(`A shift was offered: ${T}.`);
+  });
+
+  describe('trades', () => {
+    const FB = 'You have a new notification.';
+    const G = 'Sun 25 Oct, 10:00–18:00';
+    const trade = {
+      incomingShiftStartAt: '2026-10-25T09:00:00Z',
+      incomingShiftEndAt: '2026-10-25T17:00:00Z',
+    };
+    it('names the proposer to the counterparty, with both shifts', () => {
+      expect(text('TRADE_PROPOSED', 'counterparty', NAMES, trade)).toBe(
+        `Mia Berg asks to exchange your shift ${T} for ${G}.`,
+      );
+      expect(text('TRADE_PROPOSED', 'counterparty', {}, trade)).toBe(
+        `A colleague asks to exchange your shift ${T} for ${G}.`,
+      );
+    });
+    it('tells both people the outcome and that they keep their shift on failure', () => {
+      expect(text('TRADE_APPROVED', 'initiator', NAMES, trade)).toBe(
+        `Exchange approved: you now work ${G} instead of ${T}.`,
+      );
+      expect(text('TRADE_REJECTED', 'counterparty', NAMES, trade)).toContain(
+        'You keep your shift.',
+      );
+      expect(text('TRADE_INVALIDATED', 'initiator', NAMES, trade)).toContain(
+        'You keep your shift.',
+      );
+      expect(text('TRADE_CANCELLED', 'counterparty', NAMES, trade)).toBe(
+        `Mia Berg withdrew the exchange of your shift ${T} for ${G}. You keep your shift.`,
+      );
+    });
+    it('asks managers to review an agreed exchange', () => {
+      expect(text('TRADE_ACCEPTED', 'manager', NAMES, trade)).toBe(
+        `Mia Berg and Tom Klein want to exchange shifts (${T} ↔ ${G}). Please review.`,
+      );
+    });
+    it('says why an exchange was invalidated, neutral for an unknown or missing reason', () => {
+      const cases = [
+        ['SHIFT_CHANGED', 'a shift was changed'],
+        ['SHIFT_DELETED', 'a shift was removed'],
+        ['MEMBER_DEACTIVATED', 'one of the people is no longer active'],
+        ['RECHECK_FAILED', 'it no longer fits the scheduling rules'],
+      ] as const;
+      for (const [tradeReason, why] of cases) {
+        expect(text('TRADE_INVALIDATED', 'initiator', NAMES, { ...trade, tradeReason })).toBe(
+          `The exchange of your shift ${T} for ${G} is no longer possible because ${why}. You keep your shift.`,
+        );
+        expect(text('TRADE_INVALIDATED', 'manager', NAMES, { ...trade, tradeReason })).toBe(
+          `A shift exchange waiting for review (${T} ↔ ${G}) is no longer possible because ${why}.`,
+        );
+      }
+      expect(text('TRADE_INVALIDATED', 'counterparty', NAMES, trade)).toBe(
+        `The exchange of your shift ${T} for ${G} is no longer possible. You keep your shift.`,
+      );
+      expect(
+        text('TRADE_INVALIDATED', 'manager', NAMES, {
+          ...trade,
+          tradeReason: 'BOGUS' as unknown as 'SHIFT_CHANGED',
+        }),
+      ).toBe(`A shift exchange waiting for review (${T} ↔ ${G}) is no longer possible.`);
+    });
+    it('tells managers when the counterparty withdrew their agreement', () => {
+      expect(text('TRADE_DECLINED', 'manager', NAMES, trade)).toBe(
+        `Tom Klein withdrew their agreement to the exchange waiting for review (${T} ↔ ${G}). Nothing was swapped.`,
+      );
+      expect(text('TRADE_DECLINED', 'manager', {}, trade)).toBe(
+        `A shift exchange waiting for review (${T} ↔ ${G}) was withdrawn. Nothing was swapped.`,
+      );
+    });
+    it('tells the initiator about consent and refusal, named or not', () => {
+      expect(text('TRADE_ACCEPTED', 'initiator', NAMES, trade)).toBe(
+        `Tom Klein agreed to exchange your shift ${T} for ${G}. A manager decides next.`,
+      );
+      expect(text('TRADE_ACCEPTED', 'initiator', {}, trade)).toBe(
+        `Your colleague agreed to exchange your shift ${T} for ${G}. A manager decides next.`,
+      );
+      expect(text('TRADE_DECLINED', 'initiator', NAMES, trade)).toBe(
+        `Tom Klein declined to exchange your shift ${T} for ${G}. You keep your shift.`,
+      );
+      expect(text('TRADE_DECLINED', 'initiator', {}, trade)).toBe(
+        `Your exchange request (${T} for ${G}) was declined. You keep your shift.`,
+      );
+    });
+    it('tells both people about withdrawal and expiry, and managers about ended reviews', () => {
+      expect(text('TRADE_CANCELLED', 'counterparty', {}, trade)).toBe(
+        `The exchange of your shift ${T} for ${G} was withdrawn. You keep your shift.`,
+      );
+      expect(text('TRADE_EXPIRED', 'initiator', NAMES, trade)).toBe(
+        `The exchange of your shift ${T} for ${G} expired. You keep your shift.`,
+      );
+      expect(text('TRADE_EXPIRED', 'manager', NAMES, trade)).toBe(
+        `A shift exchange waiting for review (${T} ↔ ${G}) expired.`,
+      );
+      expect(text('TRADE_CANCELLED', 'manager', NAMES, trade)).toBe(
+        `A shift exchange waiting for review (${T} ↔ ${G}) was withdrawn.`,
+      );
+    });
+    it('falls back for an unknown role or a type without trade copy', () => {
+      expect(text('TRADE_PROPOSED', 'stranger' as never, NAMES, trade)).toBe(FB);
+      expect(text('TRADE_PROPOSED', 'manager', NAMES, trade)).toBe(FB);
+    });
+    it('falls back without the incoming shift', () => {
+      expect(text('TRADE_PROPOSED', 'counterparty', NAMES)).toBe(FB);
+    });
   });
 });

@@ -2,6 +2,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 import { checkEligibility } from '../src/matching/eligibility';
 import { EligibilityLoader } from '../src/matching/eligibility-loader';
+import { preferenceForShift } from '../src/matching/preference';
 import type { OrgContext } from '../src/tenancy/org-context.decorator';
 import { createTestApp, makeMember, makeOrg, type TestCtx } from './helpers/test-app';
 
@@ -284,6 +285,97 @@ describe('EligibilityLoader', () => {
       )!;
       expect(e.ctx.candidateShifts).toHaveLength(1);
       expect(e.weeklyMinutes).toBe(0);
+    });
+  });
+
+  describe('trade extensions', () => {
+    it('opts.window overrides the default window (shift two weeks out is loaded)', async () => {
+      const m = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE' });
+      const start = new Date(monday.getTime() + 14 * DAY);
+      await ctx.prisma.shift.create({
+        data: {
+          organizationId: orgId,
+          startAt: start,
+          endAt: new Date(start.getTime() + 4 * H),
+          assignedMembershipId: m.membershipId,
+        },
+      });
+      await ctx.prisma.unavailability.create({
+        data: {
+          organizationId: orgId,
+          membershipId: m.membershipId,
+          startAt: new Date(start.getTime() + 6 * H),
+          endAt: new Date(start.getTime() + 8 * H),
+        },
+      });
+      const window = { startAt: monday, endAt: new Date(monday.getTime() + 15 * DAY) };
+      const wide = await loader.load(ctx.prisma, org, target(), [m.membershipId], { window });
+      const e = wide.get(m.membershipId)!;
+      expect(e.ctx.candidateShifts).toHaveLength(1);
+      expect(e.ctx.unavailability).toHaveLength(1);
+      // weeklyMinutes still scoped to the target's week.
+      expect(e.weeklyMinutes).toBe(0);
+      const dflt = await loader.load(ctx.prisma, org, target(), [m.membershipId]);
+      expect(dflt.get(m.membershipId)!.ctx.candidateShifts).toHaveLength(0);
+    });
+
+    it('window narrower than default still loads the target week; mid-week end loads that whole week + 1 day', async () => {
+      const m = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE' });
+      const mk = (start: Date) =>
+        ctx.prisma.shift.create({
+          data: {
+            organizationId: orgId,
+            startAt: start,
+            endAt: new Date(start.getTime() + 2 * H),
+            assignedMembershipId: m.membershipId,
+          },
+        });
+      // Berlin Monday 2030-01-07 00:30 local = 2030-01-06T23:30Z: first day of the target's week.
+      const weekStartShift = await mk(new Date('2030-01-06T23:30:00Z'));
+      // Window ends Wednesday of the week two weeks out (2030-01-23).
+      const lastMonday = new Date('2030-01-21T08:00:00Z');
+      const inWindowWeek = await mk(new Date('2030-01-21T00:00:00Z')); // Mon of that week
+      const sunday = await mk(new Date('2030-01-27T12:00:00Z')); // Sunday of that week
+      const nextMonday = await mk(new Date('2030-01-28T12:00:00Z')); // +1 day past the week: loaded
+      const tooFar = await mk(new Date('2030-01-29T12:00:00Z')); // beyond +1 day: not loaded
+      const narrow = {
+        startAt: new Date(monday.getTime() + 1 * H),
+        endAt: new Date(lastMonday.getTime() + 2 * DAY),
+      };
+      const e = (
+        await loader.load(ctx.prisma, org, target(), [m.membershipId], { window: narrow })
+      ).get(m.membershipId)!;
+      const ids = e.ctx.candidateShifts.map((s) => s.id);
+      expect(ids).toContain(weekStartShift.id);
+      expect(ids).toContain(inWindowWeek.id);
+      expect(ids).toContain(sunday.id);
+      expect(ids).toContain(nextMonday.id);
+      expect(ids).not.toContain(tooFar.id);
+    });
+
+    it('exposes stored preference rows; preferenceForShift on them equals .preference', async () => {
+      const m = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE' });
+      const none = await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE' });
+      const evening = {
+        ...target(),
+        startAt: new Date('2030-01-07T17:00:00Z'),
+        endAt: new Date('2030-01-07T22:00:00Z'),
+      };
+      await ctx.prisma.preference.create({
+        data: {
+          organizationId: orgId,
+          membershipId: m.membershipId,
+          weekday: 0,
+          slot: 'EVENING',
+          value: 'AVOID',
+        },
+      });
+      const map = await loader.load(ctx.prisma, org, evening, [m.membershipId, none.membershipId]);
+      const c = map.get(m.membershipId)!;
+      expect(c.preferences).toEqual([{ weekday: 0, slot: 'EVENING', value: 'AVOID' }]);
+      expect(preferenceForShift(c.preferences, evening, org.timezone)).toBe(c.preference);
+      expect(c.preference).toBe('AVOID');
+      expect(map.get(none.membershipId)!.preferences).toEqual([]);
     });
   });
 });

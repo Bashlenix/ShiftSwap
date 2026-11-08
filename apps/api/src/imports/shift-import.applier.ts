@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ShiftsService } from '../shifts/shifts.service';
 import { shareLockSkills } from '../skills/skill-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
+import { activeTradesUnchanged, lockActiveTradesOf } from '../trades/trade-locks';
 import {
   busyError,
   IMPORT_TX_TIMEOUT_MS,
@@ -37,16 +38,18 @@ interface LockSet {
 
 /**
  * Thrown inside the transaction when the data moved between the unlocked read and the locks: the
- * re-plan needs a lock that was not taken, or the OPEN offers of the locked shifts changed.
+ * re-plan needs a lock that was not taken, or the active trades or OPEN offers of the locked
+ * shifts changed.
  * Nothing is written yet, so the whole transaction is retried.
  */
 class LocksChanged extends Error {}
 
 /**
- * Applies a shift CSV (SDD §22) in ONE transaction: plan, lock in the global order (OPEN offers
- * of the updated shifts -> those shifts -> assignee memberships -> skills), re-plan on the
- * transaction client under those locks, then write through `ShiftsService.createInTx` /
- * `updateInTx`, the same path (and `OfferLifecycle.onShiftChanged`) as a manual edit. Any row
+ * Applies a shift CSV (SDD §22) in ONE transaction: plan, lock in the global order (active
+ * trades of the updated shifts -> their OPEN offers -> those shifts -> assignee memberships ->
+ * skills), re-plan on the transaction client under those locks, then write through
+ * `ShiftsService.createInTx` / `updateInTx`, the same path (and `OfferLifecycle` /
+ * `TradeLifecycle.onShiftChanged`) as a manual edit. Any row
  * error writes nothing (422 IMPORT_INVALID). Imports skip the version check (the re-plan read
  * every updated shift under its lock) and return no eligibility warnings (SDD §22).
  */
@@ -127,10 +130,14 @@ export class ShiftImportApplier {
 
   /** Global lock order; never inverted. Returns what was actually locked. */
   private async lock(tx: Db, orgId: string, want: LockSet): Promise<LockSet> {
+    const tradeIds = (await lockActiveTradesOf(tx, orgId, want.shiftIds)).map((t) => t.id);
     const offerIds = await this.lockOpenOffers(tx, orgId, want.shiftIds);
     const shiftIds = await lockShifts(tx, orgId, want.shiftIds);
-    // An offer created between the offer lock and the shift lock is not held: retry, as
-    // `ShiftsService.inShiftWriteTx` does. Once the shifts are locked, no new offer can appear.
+    // A trade or offer created between its lock and the shift lock is not held: retry, as
+    // `ShiftsService.inShiftWriteTx` does. Once the shifts are locked, neither can appear.
+    if (!(await activeTradesUnchanged(tx, orgId, want.shiftIds, tradeIds))) {
+      throw new LocksChanged();
+    }
     const open = await tx.offer.findMany({
       where: { organizationId: orgId, shiftId: { in: want.shiftIds }, status: 'OPEN' },
       select: { id: true },

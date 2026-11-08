@@ -1,4 +1,5 @@
-import { type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export const PASSWORD = 'ShiftSwap-Demo-2026';
 // Better Auth allows 3 sign-ins per client IP, and the counter only resets after 10s
@@ -37,4 +38,29 @@ export async function logInToLindenhof(page: Page, email: string) {
 export async function openPage(page: Page, nav: string, heading: string) {
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: nav }).click();
   await page.getByRole('heading', { level: 1, name: heading }).waitFor();
+}
+
+/** Minimum height of a tap target on employee screens (SDD §33: 44 px). */
+export const MIN_TOUCH_PX = 44;
+
+export async function expectNoSeriousAxeViolations(page: Page) {
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(
+    results.violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? '')),
+  ).toEqual([]);
+}
+
+/** The page fits the viewport width: nothing scrolls sideways. */
+export async function expectNoHorizontalScroll(page: Page) {
+  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+}
+
+export async function expectTouchTarget(target: Locator) {
+  const box = await target.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.height).toBeGreaterThanOrEqual(MIN_TOUCH_PX);
 }

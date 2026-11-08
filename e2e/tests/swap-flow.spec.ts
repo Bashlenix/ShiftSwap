@@ -1,6 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
-import { logInToLindenhof, openPage } from './helpers';
+import { expect, test } from '@playwright/test';
+import { expectNoSeriousAxeViolations, logInToLindenhof, openPage } from './helpers';
 
 // Runs after login.spec.ts (alphabetical order, one worker) against freshly seeded demo
 // data. The tests change that data, so they depend on each other's order.
@@ -8,13 +7,6 @@ test.describe.configure({ mode: 'serial' });
 
 const GIVE_AWAY_TIME = '18:00–23:00';
 const BARISTA_TIME = '07:00–13:00';
-
-async function expectNoSeriousAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? '')),
-  ).toEqual([]);
-}
 
 test('main screens (before any change) have no serious or critical axe violations', async ({
   page,
@@ -24,7 +16,7 @@ test('main screens (before any change) have no serious or critical axe violation
     ['My shifts', 'My shifts'],
     ['Open offers', 'Open offers'],
     ['Schedule', 'Schedule'],
-    ['Offer review', 'Offer review'],
+    ['Offer review', 'Review'],
   ]) {
     await openPage(page, nav, heading);
     await expect(page.getByText('Loading…')).toHaveCount(0);
@@ -34,7 +26,7 @@ test('main screens (before any change) have no serious or critical axe violation
 
 test("Tom approves Lukas for Anna's give-away", async ({ page }) => {
   await logInToLindenhof(page, 'tom@shiftswap.test');
-  await openPage(page, 'Offer review', 'Offer review');
+  await openPage(page, 'Offer review', 'Review');
   await page.getByRole('link', { name: new RegExp(`^Review .*${GIVE_AWAY_TIME}`) }).click();
 
   const detail = page.getByRole('region', { name: new RegExp(GIVE_AWAY_TIME) });

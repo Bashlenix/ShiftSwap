@@ -9,6 +9,7 @@ import type {
 } from '@shiftswap/shared';
 import { AuditService } from '../audit/audit.service';
 import { DomainError } from '../common/domain-error';
+import { assertSelfApprovalAllowed } from '../common/self-approval';
 import { Prisma } from '../generated/prisma/client';
 import { checkEligibility } from '../matching/eligibility';
 import { EligibilityLoader } from '../matching/eligibility-loader';
@@ -19,6 +20,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ShiftsService } from '../shifts/shifts.service';
 import type { OrgContext } from '../tenancy/org-context.decorator';
+import { activeTradeIdsOf, lockActiveTradesOf } from '../trades/trade-locks';
 import { closePending, closePendingRows } from './offer-lifecycle';
 import { offerPayload } from './offer-notifications';
 import { lockMembership, lockOffer, lockShift } from './offer-locks';
@@ -267,6 +269,9 @@ export class OffersService {
     }
     const now = new Date();
     const id = await this.prisma.$transaction(async (tx) => {
+      // Lock order trade_requests -> shift. A trade proposed after this lock but before the shift
+      // lock is committed by the time we hold the shift, so the count below still sees it.
+      await lockActiveTradesOf(tx, org.orgId, [input.shiftId]);
       await lockShift(tx, org.orgId, input.shiftId);
       const shift = await this.shifts.findInOrg(org.orgId, input.shiftId, tx);
 
@@ -281,6 +286,10 @@ export class OffersService {
       // Fast path; the partial unique index offers_one_open_per_shift is the real guard.
       if ((shift.offers?.length ?? 0) > 0) {
         throw new DomainError('OFFER_ALREADY_OPEN', 'This shift already has an open offer');
+      }
+      // A shift in an active direct trade cannot also be given away or posted (either side).
+      if ((await activeTradeIdsOf(tx, org.orgId, [shift.id])).length > 0) {
+        throw new DomainError('TRADE_CONFLICT', 'This shift is part of an open trade request');
       }
 
       const offer = await tx.offer.create({
@@ -545,19 +554,11 @@ export class OffersService {
 
       const selfApproved = offer.originalOwnerMembershipId === org.membershipId;
       if (selfApproved) {
-        const approvers = await tx.membership.count({
-          where: {
-            organizationId: org.orgId,
-            status: 'ACTIVE',
-            accessLevel: { in: ['MANAGER', 'ADMIN'] },
-          },
-        });
-        if (approvers !== 1) {
-          throw new DomainError(
-            'SELF_APPROVAL_FORBIDDEN',
-            'Another manager has to approve your own shift',
-          );
-        }
+        await assertSelfApprovalAllowed(
+          tx,
+          org.orgId,
+          'Another manager has to approve your own shift',
+        );
       }
 
       // The shift is still the owner's, so IS_OWNER only fires for the owner, not the candidate.

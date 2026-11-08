@@ -19,7 +19,7 @@ Demo inbox: open /mailpit/ on the app address.
 
 ## Two-minute demo
 
-Seeded shifts are relative to today (Europe/Berlin) and reset on every API start. Skills: Café Lindenhof has Barista, Service, Kitchen; Hotel Seeblick has Front desk.
+Seeded shifts are relative to today (Europe/Berlin) and reset on every API start. The seeded exchange (Lukas ↔ Mia) expires tomorrow at 11:00; restarting the API (re-seeding) restores it. Skills: Café Lindenhof has Barista, Service, Kitchen; Hotel Seeblick has Front desk.
 
 1. Log in as Tom (manager) → Offer review → open Anna's give-away offer → see each candidate's score breakdown (Lukas and Mia) → approve Lukas.
 2. Log in as Lukas → Open offers does not list the Barista open shift (he fails the daily hour limit and minimum rest).
@@ -36,3 +36,4 @@ Seeded shifts are relative to today (Europe/Berlin) and reset on every API start
     - Overlapping shifts for the same person are an error (OVERLAP), within the file or against existing shifts. Imports never delete anything.
     - Export shifts as CSV (a date range of at most 366 days) from the same page.
     - The sample files never touch Mia (`E-005`), so they still work after you deactivate her in step 6. A deactivated member in the members file gives MEMBER_DEACTIVATED; a deactivated assignee in the shifts file gives ASSIGNEE_DEACTIVATED.
+11. Shift exchange: log in as Mia → My trades → Lukas asks to exchange his 17:00–23:00 shift for your 13:00–19:00 shift → Accept. Then log in as Tom → Offer review → Ready to approve → Approve; both My shifts pages now show the swapped shifts. Nothing changes until the manager approves, and nothing is approved automatically. To start one yourself: My shifts → Exchange on a shift → pick a suggested colleague shift. Do step 11 after step 2 (approving the seeded exchange changes Lukas's hours, which step 2 checks) and before step 6 (deactivating Mia closes her open exchange).

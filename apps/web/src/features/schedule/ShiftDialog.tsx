@@ -1,6 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  RULE_LABELS,
   type MemberDto,
   type OfferDetailDto,
   type RuleCode,
@@ -16,7 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../com
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { ApiError, apiFetch, apiSend } from '../../lib/api';
-import { errorMessage } from '../../lib/error-messages';
+import { errorMessage, ruleLabels } from '../../lib/error-messages';
 import { localToInstant } from '../../lib/format';
 import { orgApi, useOrg } from '../org/useOrg';
 import { addDays, localParts } from './week';
@@ -113,6 +112,7 @@ function ShiftForm({
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['shifts'] }),
       queryClient.invalidateQueries({ queryKey: ['offers'] }),
+      queryClient.invalidateQueries({ queryKey: ['trades'] }),
     ]);
 
   async function run(work: () => Promise<ShiftDialogResult & { hold?: boolean }>) {
@@ -189,7 +189,7 @@ function ShiftForm({
         try {
           await apiSend('POST', orgApi(org, '/offers'), { shiftId, kind: 'OPEN_SHIFT' });
         } catch (err) {
-          offerFailure = errorMessage(err);
+          offerFailure = errorMessage(err, { context: 'offer' });
         }
       }
       if (offerFailure)
@@ -200,7 +200,7 @@ function ShiftForm({
       if (warnings.length > 0)
         return {
           hold: true,
-          notice: `Saved. Heads-up: ${warnings.map((w) => RULE_LABELS[w] ?? w).join(', ')} (company policy check)`,
+          notice: `Saved. Heads-up: ${ruleLabels(warnings)} (company policy check)`,
         };
       return { notice: 'Shift saved.' };
     });

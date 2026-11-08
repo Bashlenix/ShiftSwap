@@ -13,6 +13,8 @@ import { ShiftsModule } from './shifts/shifts.module';
 import { MailDispatchInterceptor } from './notifications/mail-dispatch.interceptor';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OffersModule } from './offers/offers.module';
+import { TradesModule } from './trades/trades.module';
+import { ExpiryModule } from './expiry/expiry.module';
 import { OrgsModule } from './orgs/orgs.module';
 import { MembersModule } from './members/members.module';
 import { InvitesModule } from './invites/invites.module';
@@ -58,6 +60,8 @@ export class AppModule {
         ShiftsModule,
         AvailabilityModule,
         OffersModule,
+        TradesModule,
+        ExpiryModule,
         NotificationsModule,
         OrgsModule,
         AccountModule,

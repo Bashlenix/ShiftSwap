@@ -7,8 +7,8 @@ import type { OrgContext } from '../src/tenancy/org-context.decorator';
 import { createApp } from '../src/app.factory';
 import { createAuth } from '../src/auth/auth';
 import { PrismaService } from '../src/prisma/prisma.service';
-import type { OfferDetailDto } from '@shiftswap/shared';
-import { DEMO_PASSWORD } from '../src/seed/demo-data';
+import type { OfferDetailDto, TradeReviewDto } from '@shiftswap/shared';
+import { DEMO_OFFER_LEAD_MIN, DEMO_PASSWORD } from '../src/seed/demo-data';
 import { seedDemo } from '../src/seed/seed-demo';
 
 const COUNTS = {
@@ -22,6 +22,7 @@ const COUNTS = {
   acceptances: 2,
   invites: 1,
   notifications: 3,
+  trades: 1,
 };
 
 describe('seedDemo', () => {
@@ -151,6 +152,9 @@ describe('seedDemo', () => {
       for (const o of await prisma.offer.findMany()) {
         expect(o.expiresAt.getTime()).toBeGreaterThan(now.getTime());
       }
+      for (const t of await prisma.tradeRequest.findMany()) {
+        expect(t.expiresAt.getTime()).toBeGreaterThan(now.getTime());
+      }
     });
 
     it("seeds Jonas Braun's pending invite without sending mail", async () => {
@@ -199,16 +203,21 @@ describe('seedDemo', () => {
       ]);
     });
 
-    it('ranks the L5 give-away by seeded preferences: Lukas 40, Mia 0', async () => {
+    /** Session cookie for a demo user; each caller passes its own IP (sign-in rate limit). */
+    async function signIn(email: string, ip: string): Promise<string> {
       const login = await request(app.getHttpServer())
         .post('/api/auth/sign-in/email')
         .set('Origin', 'http://localhost:5173')
-        .set('X-Forwarded-For', '10.9.0.2')
-        .send({ email: 'tom@shiftswap.test', password: DEMO_PASSWORD })
+        .set('X-Forwarded-For', ip)
+        .send({ email, password: DEMO_PASSWORD })
         .expect(200);
-      const cookie = (login.headers['set-cookie'] as unknown as string[])
+      return (login.headers['set-cookie'] as unknown as string[])
         .map((c) => c.split(';')[0])
         .join('; ');
+    }
+
+    it('ranks the L5 give-away by seeded preferences: Lukas 40, Mia 0', async () => {
+      const cookie = await signIn('tom@shiftswap.test', '10.9.0.2');
       const org = await prisma.organization.findFirstOrThrow({ where: { name: 'Café Lindenhof' } });
       const give = await prisma.offer.findFirstOrThrow({ where: { kind: 'GIVE_AWAY' } });
       const res = await request(app.getHttpServer())
@@ -273,6 +282,55 @@ describe('seedDemo', () => {
           where: { organizationId: seeblick.id, externalId: { not: null } },
         }),
       ).toBe(0);
+    });
+
+    it('trades: one PROPOSED exchange, Lukas L4 for Mia L2, valid for both', async () => {
+      const trade = await prisma.tradeRequest.findFirstOrThrow({
+        include: {
+          initiator: true,
+          counterparty: true,
+          initiatorShift: true,
+          counterpartyShift: true,
+        },
+      });
+      expect(trade.status).toBe('PROPOSED');
+      expect(trade.counterpartyConsentedAt).toBeNull();
+      expect(trade.initiator.displayName).toBe('Lukas Wolf');
+      expect(trade.counterparty.displayName).toBe('Mia Hoffmann');
+      expect(trade.initiatorShift.externalId).toBe('S-1004');
+      expect(trade.counterpartyShift.externalId).toBe('S-1002');
+      // Proposals change no assignment.
+      expect(trade.initiatorShift.assignedMembershipId).toBe(trade.initiatorMembershipId);
+      expect(trade.counterpartyShift.assignedMembershipId).toBe(trade.counterpartyMembershipId);
+      expect(trade.initiatorShiftVersion).toBe(trade.initiatorShift.version);
+      expect(trade.counterpartyShiftVersion).toBe(trade.counterpartyShift.version);
+      const firstStart = Math.min(
+        trade.initiatorShift.startAt.getTime(),
+        trade.counterpartyShift.startAt.getTime(),
+      );
+      expect(trade.expiresAt.getTime()).toBe(firstStart - DEMO_OFFER_LEAD_MIN * 60_000);
+      // Neither shift carries an offer: a shift is in a trade or an offer, never both.
+      expect(
+        await prisma.offer.count({
+          where: { shiftId: { in: [trade.initiatorShiftId, trade.counterpartyShiftId] } },
+        }),
+      ).toBe(0);
+
+      // The live eligibility re-check (manager review list) passes for both people.
+      const cookie = await signIn('tom@shiftswap.test', '10.9.0.3');
+      const res = await request(app.getHttpServer())
+        .get(`/api/v1/orgs/${trade.organizationId}/trades?scope=review`)
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', cookie)
+        .expect(200);
+      const review = res.body as TradeReviewDto[];
+      expect(review).toHaveLength(1);
+      expect(review[0]).toMatchObject({ id: trade.id, status: 'PROPOSED' });
+      expect(review[0].recheck).toMatchObject({
+        ready: true,
+        initiator: { failedRules: [] },
+        counterparty: { failedRules: [] },
+      });
     });
 
     it('offers: give-away by Anna with Lukas first, open shift by Tom', async () => {

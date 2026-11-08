@@ -272,6 +272,29 @@ export const DEMO_OFFERS: DemoOffer[] = [
   },
 ];
 
+export interface DemoTrade {
+  /** Email of the person who asked; they give `initiatorShift`. */
+  initiator: string;
+  initiatorShift: string;
+  /** Email of the colleague asked; they give `counterpartyShift`. Must still accept. */
+  counterparty: string;
+  counterpartyShift: string;
+}
+
+/**
+ * One exchange waiting for the colleague's answer (PROPOSED). Lukas offers his L4 evening
+ * for Mia's L2 the day before: both have the Service skill, no overlap, enough rest, and it
+ * expires before L2 starts (tomorrow), so it is valid on every seed. It touches no offer shift.
+ */
+export const DEMO_TRADES: DemoTrade[] = [
+  {
+    initiator: 'lukas@shiftswap.test',
+    initiatorShift: 'L4',
+    counterparty: 'mia@shiftswap.test',
+    counterpartyShift: 'L2',
+  },
+];
+
 export interface DemoNotification {
   recipient: string;
   type: 'ACCEPTANCE_RECEIVED' | 'OFFER_CREATED';

@@ -26,6 +26,7 @@ export function notificationText(
 ): string {
   const { shiftStartAt, shiftEndAt, role, reason, kind, actorMembershipId, subjectMembershipId } =
     n.payload ?? {};
+  if (n.type.startsWith('TRADE_')) return tradeText(n, timezone);
   const names = n.names ?? {};
   if (n.type === 'MEMBER_DEACTIVATED') {
     // Account deletion (FR-23): the member deactivated themselves; never "X deactivated X".
@@ -165,6 +166,122 @@ export function notificationText(
           `The open shift ${time} was filled.`,
         );
       return FALLBACK;
+    default:
+      return FALLBACK;
+  }
+}
+
+/**
+ * Why a trade was invalidated, as a clause (`tradeReason`); undefined for a missing or unknown
+ * code, which then gets the neutral copy. Same meaning as the web INVALIDATED_REASONS.
+ */
+function invalidatedBecause(reason: unknown): string | undefined {
+  switch (reason) {
+    case 'SHIFT_CHANGED':
+      return 'a shift was changed';
+    case 'SHIFT_DELETED':
+      return 'a shift was removed';
+    case 'MEMBER_DEACTIVATED':
+      return 'one of the people is no longer active';
+    case 'RECHECK_FAILED':
+      return 'it no longer fits the scheduling rules';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * TRADE_* copy. For a trade person `shift*` is the shift they give and `incoming*` the one they
+ * get; for a manager `shift*` is the initiator's shift and `incoming*` the counterparty's.
+ */
+function tradeText(
+  n: Pick<NotificationDto, 'type' | 'payload'> & { names?: NotificationNames },
+  timezone: string,
+): string {
+  const p = n.payload ?? {};
+  const names = n.names ?? {};
+  if (!p.shiftStartAt || !p.shiftEndAt || !p.incomingShiftStartAt || !p.incomingShiftEndAt)
+    return FALLBACK;
+  let give: string;
+  let get: string;
+  try {
+    give = formatShiftTime(p.shiftStartAt, p.shiftEndAt, timezone);
+    get = formatShiftTime(p.incomingShiftStartAt, p.incomingShiftEndAt, timezone);
+  } catch {
+    return FALLBACK;
+  }
+  const other: Slot = p.role === 'initiator' ? 'counterparty' : 'initiator';
+  const pair = `your shift ${give} for ${get}`;
+  const because = invalidatedBecause(p.tradeReason);
+  const noLonger = because ? `is no longer possible because ${because}` : 'is no longer possible';
+  if (p.role === 'manager') {
+    const both = `${give} ↔ ${get}`;
+    switch (n.type) {
+      case 'TRADE_ACCEPTED':
+        return pick(
+          names,
+          ['initiator', 'counterparty'],
+          (x) =>
+            `${x.initiator} and ${x.counterparty} want to exchange shifts (${both}). Please review.`,
+          `Two colleagues want to exchange shifts (${both}). Please review.`,
+        );
+      case 'TRADE_DECLINED':
+        // Managers only get this when the counterparty withdrew the consent they had given.
+        return pick(
+          names,
+          ['counterparty'],
+          (x) =>
+            `${x.counterparty} withdrew their agreement to the exchange waiting for review (${both}). Nothing was swapped.`,
+          `A shift exchange waiting for review (${both}) was withdrawn. Nothing was swapped.`,
+        );
+      case 'TRADE_INVALIDATED':
+        return `A shift exchange waiting for review (${both}) ${noLonger}.`;
+      case 'TRADE_EXPIRED':
+        return `A shift exchange waiting for review (${both}) expired.`;
+      case 'TRADE_CANCELLED':
+        return `A shift exchange waiting for review (${both}) was withdrawn.`;
+      default:
+        return FALLBACK;
+    }
+  }
+  if (p.role !== 'initiator' && p.role !== 'counterparty') return FALLBACK;
+  switch (n.type) {
+    case 'TRADE_PROPOSED':
+      return pick(
+        names,
+        ['initiator'],
+        (x) => `${x.initiator} asks to exchange ${pair}.`,
+        `A colleague asks to exchange ${pair}.`,
+      );
+    case 'TRADE_ACCEPTED':
+      return pick(
+        names,
+        ['counterparty'],
+        (x) => `${x.counterparty} agreed to exchange ${pair}. A manager decides next.`,
+        `Your colleague agreed to exchange ${pair}. A manager decides next.`,
+      );
+    case 'TRADE_DECLINED':
+      return pick(
+        names,
+        ['counterparty'],
+        (x) => `${x.counterparty} declined to exchange ${pair}. You keep your shift.`,
+        `Your exchange request (${give} for ${get}) was declined. You keep your shift.`,
+      );
+    case 'TRADE_CANCELLED':
+      return pick(
+        names,
+        [other],
+        (x) => `${x[other]} withdrew the exchange of ${pair}. You keep your shift.`,
+        `The exchange of ${pair} was withdrawn. You keep your shift.`,
+      );
+    case 'TRADE_APPROVED':
+      return `Exchange approved: you now work ${get} instead of ${give}.`;
+    case 'TRADE_REJECTED':
+      return `A manager rejected the exchange of ${pair}. You keep your shift.`;
+    case 'TRADE_EXPIRED':
+      return `The exchange of ${pair} expired. You keep your shift.`;
+    case 'TRADE_INVALIDATED':
+      return `The exchange of ${pair} ${noLonger}. You keep your shift.`;
     default:
       return FALLBACK;
   }

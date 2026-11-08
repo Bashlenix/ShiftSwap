@@ -46,7 +46,7 @@ ShiftSwap is a lightweight scheduling layer plus a shift-offer workflow. It owns
 ## 4. Non-Goals
 
 - Legal labour-law compliance (e.g. German ArbZG). Hour rules are **company policies**, not a compliance guarantee.
-- Shift trades (A and B exchange shifts).
+- Shift trades (A and B exchange shifts) in the MVP. Added afterwards as direct exchanges (ADR-29).
 - Recurring shifts, templates, auto-scheduling or schedule optimisation.
 - Payroll, time tracking, leave/vacation, absence reasons.
 - Chat or messaging.
@@ -275,7 +275,7 @@ Key properties:
 
 ## 12. Frontend Architecture
 
-Ten screens, mobile-first for employees, desktop-first for managers. Server data lives only in TanStack Query; no Redux/Zustand.
+Eleven screens (My Trades added with ADR-29), mobile-first for employees, desktop-first for managers. Server data lives only in TanStack Query; no Redux/Zustand.
 
 | # | Screen | Route | Audience |
 | --- | --- | --- | --- |
@@ -284,11 +284,12 @@ Ten screens, mobile-first for employees, desktop-first for managers. Server data
 | 3 | Availability | `/orgs/:orgId/me/availability` | Employee |
 | 4 | Notifications | `/orgs/:orgId/notifications` (or header dropdown) | All |
 | 5 | Schedule (week grid) | `/orgs/:orgId/schedule?week=2026-W44` | Manager+ |
-| 6 | Offer Review | `/orgs/:orgId/review` | Manager+ |
+| 6 | Review (offers + exchanges) | `/orgs/:orgId/review` | Manager+ |
 | 7 | Members | `/orgs/:orgId/members` | Manager+ |
 | 8 | Import / Export | `/orgs/:orgId/import` | Manager+ |
 | 9 | Org Settings | `/orgs/:orgId/settings` | Admin |
 | 10 | Audit Log | `/orgs/:orgId/audit` | Manager+ |
+| 11 | My Trades (exchanges sent/received; detail) | `/orgs/:orgId/me/trades`, `/orgs/:orgId/me/trades/:tradeId` | Employee |
 | — | Sign-in / sign-up | `/login` (own form, Better Auth) | Public |
 | — | Invite acceptance | `/invites/:token` | Public → auth |
 | — | Org picker / create org | `/orgs` | Authenticated |
@@ -472,7 +473,7 @@ interface EligibilityContext {
   org: { timezone: string; defaultWeeklyLimitMin: number; minRestMin: number; maxDailyMin: number };
   candidate: { id: string; status: 'ACTIVE' | 'DEACTIVATED'; hasLogin: boolean;
                skillIds: string[]; weeklyLimitMin: number | null };
-  candidateShifts: Shift[];            // window: shift week ± 1 day
+  candidateShifts: Shift[];            // window: shift week ± 1 day (loader may widen it for trades: every week a checked-shift interval touches, ± 1 day)
   unavailability: { startAt: Date; endAt: Date }[];
 }
 
@@ -818,7 +819,14 @@ Postgres row locks for workflow transitions, optimistic versions for human edits
 | Network drop + retry of accept | `INSERT ... ON CONFLICT (offer_id, membership_id)` returns the existing row | Idempotent 200 |
 | Second offer on same shift | Partial unique index on `offers(shift_id) WHERE status='OPEN'` | 409 `OFFER_ALREADY_OPEN` |
 
-**Lock order** (prevents deadlocks): offer → shift → candidate membership, always in this order.
+**Lock order** (prevents deadlocks): trade_requests → invites → offers → shifts → memberships, always in this order; within one table, rows are locked in one statement ordered by id. Offer paths keep offer → shift → candidate membership. Any path that writes a shift or deactivates a member first locks the active trades touching it, then re-reads and retries (max 3) if that set changed.
+
+| Trade situation | Mechanism | Result |
+| --- | --- | --- |
+| Two managers approve one exchange | Trade row lock + `version` | One swap; a repeat by the same manager gets 200, a different manager gets 409 |
+| Approve races a shift edit or deactivation | Both lock the trade first; approve compares stored shift versions and assignees | Either the edit invalidates the trade first, or the swap completes first; never half a swap |
+| Offer and exchange on the same shift | Both paths lock the shift's active trades and the shift, then refuse if the other exists | 409 `TRADE_CONFLICT`, never both |
+| Cosmetic shift edit (location, notes) during an active exchange | The edit locks the shift's active trades; the stored shift version is advanced only when exactly one behind, under the trade lock; any other gap stays stale | Trade stays valid; a time, assignee or skill change invalidates it (`SHIFT_CHANGED`), and approve rejects any unexplained version gap |
 
 **Approval transaction**
 
@@ -1133,7 +1141,7 @@ Candidates after the semester, each enabled by a decision already in this design
 | Feature | Prepared by |
 | --- | --- |
 | HR / scheduling integrations (e.g. Personio, Planday) | `external_id` + `source` on members and shifts |
-| Shift trades (A ↔ B) | Offer model can gain a `TRADE` kind with a linked shift |
+| Shift trades (A ↔ B) | Done after the MVP as a separate `trade_requests` aggregate, not an offer kind (ADR-29) |
 | Location / team scoping of managers | Org-scoped guard can add a scope filter |
 | Web push / PWA | Notification table already channel-agnostic |
 | Recurring shifts and templates | Shifts are independent rows; templates generate rows |
@@ -1148,7 +1156,7 @@ Candidates after the semester, each enabled by a decision already in this design
 
 ## 38. Explicitly Out-of-Scope Features
 
-- Shift trades
+- Shift trades in the MVP (added afterwards as direct exchanges, ADR-29)
 - Recurring shifts, auto-scheduling, schedule optimisation
 - Recurring hard unavailability
 - Push, SMS, WhatsApp notifications
@@ -1221,7 +1229,7 @@ All records are status **Accepted** (agreed in the grilling session, 2026-10-23)
 | ADR | Decision | Alternatives considered | Reason | Tradeoff |
 | --- | --- | --- | --- | --- |
 | 01 | ShiftSwap owns the schedule; `external_id` + `source` for later sync | External system owns schedule; pure ShiftSwap ownership | One source of truth, working demo, integration-ready | Needs basic shift CRUD UI |
-| 02 | One offer mechanism: give-away + open shift; no trades | Trades; separate open-shift feature | Half the state machine, shared eligibility and audit | "Swap" in name but no 1:1 trade |
+| 02 | One offer mechanism: give-away + open shift; no trades (superseded for direct exchanges by ADR-29) | Trades; separate open-shift feature | Half the state machine, shared eligibility and audit | "Swap" in name but no 1:1 trade |
 | 03 | Approval by kind: give-away needs manager; open shift first-come | Always approve; org setting | Manager already approved by posting; clean concurrency demo | Two paths to test |
 | 04 | Multiple acceptances, manager picks ranked candidate | First acceptance locks | Ranking becomes visible and useful | Slower fill; manager action required |
 | 05 | Original owner responsible until approval | Responsibility moves on acceptance | No responsibility gap | Owner must still show up if nobody is approved |
@@ -1248,3 +1256,4 @@ All records are status **Accepted** (agreed in the grilling session, 2026-10-23)
 | 26 | WCAG 2.2 AA on core flows; axe + manual checks | No target; full conformance claim | Verifiable and honest | Non-core screens less checked |
 | 27 | Minimal data, no unavailability reason, anonymise on account delete, retention 24 mo / 90 d / 30 d | Hard delete user; indefinite retention | GDPR-defensible, history intact | Anonymised rows remain |
 | 28 | Zero-setup demo: opening a Codespace runs everything automatically; demo data is relative to today; Mailpit replaces real email; nothing typed in a terminal | README with setup commands; hosted demo URL | Professor's explicit requirement; reproducible grading | Every PR must keep the Dev Container start path working; demo passwords are public |
+| 29 | Direct exchanges as a separate `trade_requests` aggregate: two-step consent, then manager approval, no auto-approval; the counterparty can withdraw consent until the manager decides (PENDING → DECLINED) (added 2026-11-07) | More offer states / a `TRADE` offer kind; auto-approve when both pass the rules | Offers have one shift and many candidates, a trade has two fixed shifts and two people: one more state machine is simpler than overloading offers. Eligibility re-checked at propose, accept and approve; hour rules are company policy, not a legal-compliance claim | Second workflow to lock, test and notify; lock order grows (§25) |

@@ -1,4 +1,5 @@
 import type { OfferKind } from './offers';
+import type { TradeResolutionReason } from './trades';
 
 export const NOTIFICATION_TYPES = [
   'OFFER_CREATED',
@@ -9,6 +10,14 @@ export const NOTIFICATION_TYPES = [
   'ACCEPTANCE_INVALIDATED',
   'OPEN_SHIFT_FILLED',
   'MEMBER_DEACTIVATED',
+  'TRADE_PROPOSED',
+  'TRADE_ACCEPTED',
+  'TRADE_DECLINED',
+  'TRADE_CANCELLED',
+  'TRADE_APPROVED',
+  'TRADE_REJECTED',
+  'TRADE_EXPIRED',
+  'TRADE_INVALIDATED',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -20,7 +29,15 @@ export interface NotificationPayload {
   shiftStartAt?: string;
   shiftEndAt?: string;
   kind?: OfferKind;
-  role?: 'owner' | 'candidate' | 'selected' | 'notSelected' | 'manager' | 'eligible';
+  role?:
+    | 'owner'
+    | 'candidate'
+    | 'selected'
+    | 'notSelected'
+    | 'manager'
+    | 'eligible'
+    | 'initiator'
+    | 'counterparty';
   /** Why an ACCEPTANCE_INVALIDATED happened when the offer itself is gone (a code, not text). */
   reason?: 'OWNER_DEACTIVATED' | 'RECHECK_FAILED';
   /** Who caused the event. Absent when the system did (expiry). */
@@ -31,6 +48,18 @@ export interface NotificationPayload {
   selectedMembershipId?: string;
   /** The member the event is about (MEMBER_DEACTIVATED only). */
   subjectMembershipId?: string;
+  /** TRADE_*: the trade, both people, and the shift the recipient would receive. For a trade
+   *  person `shiftStartAt/EndAt` is the shift they give; for a manager, the initiator's shift. */
+  tradeId?: string;
+  initiatorMembershipId?: string;
+  counterpartyMembershipId?: string;
+  incomingShiftStartAt?: string;
+  incomingShiftEndAt?: string;
+  /** TRADE_INVALIDATED: why (a code). */
+  tradeReason?: Extract<
+    TradeResolutionReason,
+    'SHIFT_CHANGED' | 'SHIFT_DELETED' | 'MEMBER_DEACTIVATED' | 'RECHECK_FAILED'
+  >;
 }
 
 /** Current display names for the IDs in a payload; a key is missing when its ID is missing or unknown. */
@@ -39,6 +68,8 @@ export interface NotificationNames {
   owner?: string;
   selected?: string;
   subject?: string;
+  initiator?: string;
+  counterparty?: string;
 }
 
 export interface NotificationDto {
@@ -61,6 +92,10 @@ export function notificationPath(
   n: Pick<NotificationDto, 'type' | 'payload'>,
 ): string {
   const base = `/orgs/${orgId}`;
+  if (n.type.startsWith('TRADE_')) {
+    if (n.payload?.role === 'manager') return `${base}/review`;
+    return n.payload?.tradeId ? `${base}/me/trades/${n.payload.tradeId}` : `${base}/me/trades`;
+  }
   if (n.payload?.role === 'manager')
     return n.payload.offerId ? `${base}/review/${n.payload.offerId}` : `${base}/review`;
   switch (n.type) {

@@ -17,6 +17,8 @@ import { OfferLifecycle } from '../offers/offer-lifecycle';
 import { lockMembership, lockShift } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
 import { lockSkills } from '../skills/skill-locks';
+import { TradeLifecycle } from '../trades/trade-lifecycle';
+import { activeTradesUnchanged, lockActiveTradesOf } from '../trades/trade-locks';
 import type { OrgContext } from '../tenancy/org-context.decorator';
 import {
   SHIFT_INCLUDE,
@@ -25,6 +27,7 @@ import {
   type AuditableShift,
   type ShiftRow,
 } from './shift-mapper';
+import type { ShiftChange } from './shift-change';
 
 type Tx = Prisma.TransactionClient;
 
@@ -67,6 +70,7 @@ export class ShiftsService {
     private readonly audit: AuditService,
     private readonly loader: EligibilityLoader,
     private readonly lifecycle: OfferLifecycle,
+    private readonly tradeLifecycle: TradeLifecycle,
   ) {}
 
   async list(org: OrgContext, from: Date, to: Date, mine: boolean): Promise<ShiftDto[]> {
@@ -215,9 +219,9 @@ export class ShiftsService {
   }
 
   /**
-   * Writes a shift edit and its offer side effects (`OfferLifecycle.onShiftChanged`), then audits
-   * `shift.updated`. The caller holds the locks in the order offer -> shift -> membership ->
-   * skills and has validated the values. An undefined field stays as it is. With
+   * Writes a shift edit and its offer and trade side effects (`OfferLifecycle.onShiftChanged`,
+   * `TradeLifecycle.onShiftChanged`), then audits `shift.updated`. The caller holds the locks in
+   * the order trade_requests -> offer -> shift -> membership -> skills and has validated the values. An undefined field stays as it is. With
    * `opts.version` the write is optimistic (409 on a miss); an import passes none, because it
    * re-read the shift under its lock. `opts.marks` tags an import in the audit. Returns nothing:
    * a caller that needs the row re-reads it.
@@ -255,29 +259,34 @@ export class ShiftsService {
       await tx.shiftSkill.deleteMany({ where: { shiftId } });
       await tx.shiftSkill.createMany({ data: skillIds.map((skillId) => ({ shiftId, skillId })) });
     }
-    await this.lifecycle.onShiftChanged(
+    const change: ShiftChange = {
+      timesOrSkillsChanged:
+        patch.startAt.getTime() !== before.startAt.getTime() ||
+        patch.endAt.getTime() !== before.endAt.getTime() ||
+        (skillIds !== undefined &&
+          !sameSet(
+            skillIds,
+            before.skills.map((s) => s.skillId),
+          )),
+      assigneeChanged:
+        patch.assignedMembershipId !== undefined &&
+        patch.assignedMembershipId !== before.assignedMembershipId,
+      newStartAt: patch.startAt,
+    };
+    const marks = opts.marks ? { source: opts.marks.source } : {};
+    await this.lifecycle.onShiftChanged(tx, org.orgId, shiftId, change, org.membershipId, marks);
+    // Same change, same actor: a material edit invalidates the shift's active trades (the caller
+    // locked them first); a cosmetic one moves their stored shift version along.
+    await this.tradeLifecycle.onShiftChanged(
       tx,
       org.orgId,
       shiftId,
-      {
-        timesOrSkillsChanged:
-          patch.startAt.getTime() !== before.startAt.getTime() ||
-          patch.endAt.getTime() !== before.endAt.getTime() ||
-          (skillIds !== undefined &&
-            !sameSet(
-              skillIds,
-              before.skills.map((s) => s.skillId),
-            )),
-        assigneeChanged:
-          patch.assignedMembershipId !== undefined &&
-          patch.assignedMembershipId !== before.assignedMembershipId,
-        newStartAt: patch.startAt,
-      },
+      change,
       org.membershipId,
-      opts.marks ? { source: opts.marks.source } : {},
+      marks,
     );
-    // The stored state, built without a re-read: the shift is locked, and `onShiftChanged`
-    // only touches the offer and its acceptances.
+    // The stored state, built without a re-read: the shift is locked, and the lifecycles only
+    // touch the shift's offer, its acceptances and its trades, never the shift row.
     const after: AuditableShift = {
       startAt: patch.startAt,
       endAt: patch.endAt,
@@ -316,13 +325,15 @@ export class ShiftsService {
         before: toAuditSnapshot(before),
       });
       await this.lifecycle.onShiftDeleted(tx, org.orgId, shiftId, org.membershipId);
+      await this.tradeLifecycle.onShiftDeleted(tx, org.orgId, shiftId, org.membershipId);
     });
   }
 
   /**
-   * Shift write transaction with the swap lock order offer -> shift (SDD §25): lock the shift's
-   * OPEN offer first, then the shift row. If an offer was created between the plain read and the
-   * shift lock, nothing has been written yet, so the transaction is simply retried.
+   * Shift write transaction with the lock order trade_requests -> offer -> shift (SDD §25): lock
+   * the shift's active trades, then its OPEN offer, then the shift row. If a trade or an offer was
+   * created between the plain read and the shift lock, nothing has been written yet, so the
+   * transaction is simply retried.
    */
   private async inShiftWriteTx<T>(
     orgId: string,
@@ -331,9 +342,13 @@ export class ShiftsService {
   ): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       const result = await this.prisma.$transaction(async (tx) => {
+        const lockedTradeIds = (await lockActiveTradesOf(tx, orgId, [shiftId])).map((t) => t.id);
         const lockedOfferId = await this.lifecycle.lockOpenOfferOf(tx, orgId, shiftId);
         await lockShift(tx, orgId, shiftId);
-        if (!(await this.lifecycle.openOfferUnchanged(tx, orgId, shiftId, lockedOfferId))) {
+        if (
+          !(await activeTradesUnchanged(tx, orgId, [shiftId], lockedTradeIds)) ||
+          !(await this.lifecycle.openOfferUnchanged(tx, orgId, shiftId, lockedOfferId))
+        ) {
           return RETRY;
         }
         return { value: await fn(tx) };

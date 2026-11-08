@@ -1,14 +1,10 @@
-import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
-import { logInToLindenhof, openPage } from './helpers';
-
-async function expectNoHorizontalScroll(page: Page) {
-  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-  }));
-  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
-}
+import { expect, test } from '@playwright/test';
+import {
+  expectNoHorizontalScroll,
+  expectNoSeriousAxeViolations,
+  logInToLindenhof,
+  openPage,
+} from './helpers';
 
 test('Anna saves a preference and it survives a reload', async ({ page }) => {
   await logInToLindenhof(page, 'anna@shiftswap.test');
@@ -28,10 +24,7 @@ test('Anna saves a preference and it survives a reload', async ({ page }) => {
       .getByRole('radio', { name: 'Preferred' }),
   ).toBeChecked();
 
-  const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((v) => ['serious', 'critical'].includes(v.impact ?? '')),
-  ).toEqual([]);
+  await expectNoSeriousAxeViolations(page);
 });
 
 test('Availability, My shifts and Open offers fit a 320 px screen', async ({ page }) => {

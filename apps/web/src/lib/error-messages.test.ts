@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
-import { errorMessage } from './error-messages';
+import { errorMessage, ruleLabels } from './error-messages';
 
 describe('errorMessage', () => {
   it('lists failed rules for INELIGIBLE', () => {
@@ -14,6 +14,14 @@ describe('errorMessage', () => {
     expect(errorMessage(err)).toBe(
       "You can't take this shift: Overlaps another shift, Missing a required skill",
     );
+  });
+
+  it.each([
+    ['TRADE_CONFLICT', /changed or is no longer available/],
+    ['TRADE_INELIGIBLE', /no longer works/],
+    ['TRADE_EXPIRED', /has expired/],
+  ] as const)('maps %s to trade copy', (code, re) => {
+    expect(errorMessage(new ApiError(409, { error: { code, message: 'x' } }))).toMatch(re);
   });
 
   it.each([
@@ -93,6 +101,19 @@ describe('errorMessage', () => {
     expect(errorMessage(err)).toBe('This person was deactivated. Reactivate them instead.');
   });
 
+  it('words TRADE_CONFLICT on an offer write as a shift held by an exchange', () => {
+    const err = new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } });
+    expect(errorMessage(err, { context: 'offer' })).toBe(
+      'This shift is in an exchange. Withdraw or finish the exchange first.',
+    );
+    expect(errorMessage(err, { context: 'trade' })).toMatch(/changed or is no longer available/);
+  });
+
+  it('keeps the offer copy for INVALID_TRANSITION in the offer context', () => {
+    const err = new ApiError(409, { error: { code: 'INVALID_TRANSITION', message: 'x' } });
+    expect(errorMessage(err, { context: 'offer' })).toBe('This offer is no longer open.');
+  });
+
   it('words INVALID_TRANSITION per context', () => {
     const err = new ApiError(409, {
       error: { code: 'INVALID_TRANSITION', message: 'server text' },
@@ -102,5 +123,40 @@ describe('errorMessage', () => {
       "This person's status changed. The list has been refreshed.",
     );
     expect(errorMessage(err, { context: 'shift-assign' })).toBe('This person is deactivated.');
+    expect(errorMessage(err, { context: 'trade' })).toBe(
+      'This exchange was already handled. The page has been refreshed.',
+    );
+  });
+
+  it('words SELF_APPROVAL_FORBIDDEN for exchanges', () => {
+    const err = new ApiError(403, {
+      error: { code: 'SELF_APPROVAL_FORBIDDEN', message: 'x' },
+    });
+    expect(errorMessage(err, { context: 'trade' })).toBe(
+      'Another manager has to approve an exchange you are part of.',
+    );
+  });
+
+  it('turns rule codes into plain English', () => {
+    expect(ruleLabels(['OVERLAP', 'DAILY_LIMIT'])).toBe(
+      'Overlaps another shift, Over the daily hour limit',
+    );
+    expect(ruleLabels([])).toBe('');
+  });
+
+  it('names failed rules per person for TRADE_INELIGIBLE when parties are given', () => {
+    const err = new ApiError(422, {
+      error: {
+        code: 'TRADE_INELIGIBLE',
+        message: 'x',
+        details: { initiator: ['OVERLAP'], counterparty: [] },
+      },
+    });
+    expect(errorMessage(err, { parties: { initiator: 'Ana', counterparty: 'Ben' } })).toBe(
+      'This exchange no longer works with the scheduling rules. Ana: Overlaps another shift. Nothing was swapped.',
+    );
+    expect(errorMessage(err)).toBe(
+      'This exchange no longer works with the scheduling rules. Nothing was swapped.',
+    );
   });
 });
