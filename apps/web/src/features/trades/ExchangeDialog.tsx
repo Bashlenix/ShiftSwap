@@ -11,7 +11,7 @@ import {
 } from '../../components/ui/dialog';
 import { formatShiftTime } from '../../lib/format';
 import { useOrg } from '../org/useOrg';
-import { useTradeMutation, useTradeOptions } from './useTrades';
+import { PROPOSE_PATH, useTradeMutation, useTradeOptions } from './useTrades';
 
 type ExchangeShift = Pick<ShiftDto, 'id' | 'startAt' | 'endAt' | 'location'>;
 
@@ -64,7 +64,7 @@ function Options({
                   onClick={() =>
                     mutation.mutate(
                       {
-                        path: '/trades',
+                        path: PROPOSE_PATH,
                         body: { myShiftId: shift.id, theirShiftId: o.shift.id },
                         notice: '',
                       },

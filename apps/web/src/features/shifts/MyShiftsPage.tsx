@@ -116,9 +116,9 @@ export function MyShiftsPage() {
                 const tradeId = heldByTrade?.get(s.id);
                 const beforeLeadTime =
                   Date.now() < Date.parse(s.startAt) - org.offerLeadTimeMin * 60_000;
-                // A shift held by an exchange can be neither offered nor exchanged again.
-                const canOffer = s.openOfferId === null && !own && !tradeId && beforeLeadTime;
-                const canExchange =
+                // A shift held by an exchange can be neither offered nor exchanged again; while
+                // the trades are unknown (loading or failed) neither is offered.
+                const canOfferOrExchange =
                   s.openOfferId === null &&
                   !own &&
                   heldByTrade !== null &&
@@ -128,7 +128,7 @@ export function MyShiftsPage() {
                   <TR key={s.id}>
                     <TH scope="row">{formatShiftTime(s.startAt, s.endAt, org.timezone)}</TH>
                     <TD>
-                      {canOffer && (
+                      {canOfferOrExchange && (
                         <Button
                           className={ACTION_BUTTON}
                           disabled={mutation.isPending}
@@ -137,7 +137,7 @@ export function MyShiftsPage() {
                           Offer this shift
                         </Button>
                       )}
-                      {canExchange && (
+                      {canOfferOrExchange && (
                         <Button
                           className={ACTION_BUTTON}
                           variant="outline"

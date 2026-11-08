@@ -83,6 +83,9 @@ const NOTICES: Record<TradeAction, (t: TradeDto) => string> = {
 /** Manager decisions name both people when the rules failed. */
 const MANAGER_ACTIONS: ReadonlySet<TradeAction> = new Set(['approve', 'reject']);
 
+/** POST path of a new exchange proposal (relative to the org API). */
+export const PROPOSE_PATH = '/trades';
+
 /**
  * A trade write. Whatever the outcome (including 409 TRADE_CONFLICT / VERSION_CONFLICT /
  * TRADE_EXPIRED and 422 TRADE_INELIGIBLE) trades, shifts and offers are refetched, so the screen
@@ -110,7 +113,7 @@ export function useTradeMutation(onSuccess?: () => void) {
       onSuccess?.();
     },
     onError: (err, v) => setError(errorMessage(err, v.errorOpts)),
-    onSettled: async (data) => {
+    onSettled: async (data, _err, v) => {
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: ['trades'],
@@ -121,7 +124,7 @@ export function useTradeMutation(onSuccess?: () => void) {
         // the next open refetches. After a failure, refetch them so the dialog shows the truth.
         queryClient.invalidateQueries({
           queryKey: ['trades', org.organizationId, OPTIONS_KEY],
-          refetchType: data ? 'none' : 'active',
+          refetchType: data && v.path === PROPOSE_PATH ? 'none' : 'active',
         }),
         queryClient.invalidateQueries({ queryKey: ['shifts'] }),
         queryClient.invalidateQueries({ queryKey: ['offers'] }),

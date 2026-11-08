@@ -290,7 +290,7 @@ describe('MyShiftsPage', () => {
       expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
     });
 
-    it('does not offer Exchange while trades could not be loaded', async () => {
+    it('does not offer Exchange or Offer while trades could not be loaded', async () => {
       setup([shift('s1', 48)]);
       const base = apiFetch.getMockImplementation()!;
       apiFetch.mockImplementation((p: string) =>
@@ -299,6 +299,19 @@ describe('MyShiftsPage', () => {
       renderWithOrg(<MyShiftsPage />);
       await screen.findByText('Barista');
       expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /offer/i })).not.toBeInTheDocument();
+    });
+
+    it('does not offer Exchange or Offer while trades are still loading', async () => {
+      setup([shift('s1', 48)]);
+      const base = apiFetch.getMockImplementation()!;
+      apiFetch.mockImplementation((p: string) =>
+        p.includes('/trades?') ? new Promise(() => {}) : base(p),
+      );
+      renderWithOrg(<MyShiftsPage />);
+      await screen.findByText('Barista');
+      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /offer/i })).not.toBeInTheDocument();
     });
   });
 });

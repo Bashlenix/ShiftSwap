@@ -454,7 +454,7 @@ export class TradesService {
             SELECT id FROM "trade_requests" WHERE id = ${id} FOR UPDATE SKIP LOCKED`;
           if (locked.length === 0) return false;
           const row = await tx.tradeRequest.findUniqueOrThrow({ where: { id } });
-          // Per-row guard: it may have been resolved or extended since the id read.
+          // Per-row guard: it may have been resolved since the id read.
           if (!isActiveTrade(row.status) || row.expiresAt > now) return false;
           await expireTrade(tx, this.audit, this.notifications, row, now, managersByOrg);
           return true;
