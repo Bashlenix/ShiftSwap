@@ -16,7 +16,7 @@ export const TRADE_BADGES: Record<TradeStatus, { label: string; symbol: string; 
     CANCELLED: { label: 'Cancelled', symbol: '–', tone: 'neutral' },
     REJECTED: { label: 'Rejected', symbol: '✗', tone: 'danger' },
     EXPIRED: { label: 'Expired', symbol: '⌛', tone: 'warning' },
-    INVALIDATED: { label: 'Invalidated', symbol: '!', tone: 'warning' },
+    INVALIDATED: { label: 'No longer valid', symbol: '!', tone: 'warning' },
   };
 
 const NOTHING_SWAPPED = 'Nothing was swapped, both shifts stay as they were.';
@@ -120,6 +120,45 @@ function neutralSentence(t: TradeDto): string {
     case 'INVALIDATED':
       return invalidatedSentence(t);
   }
+}
+
+/**
+ * Whether the viewer still has to work the shift they offered in this trade. Only an approved
+ * trade moves a shift; every other state leaves both people on their own shifts.
+ */
+export function tradeResponsibility(t: TradeDto, membershipId: string): string | null {
+  if (!isParty(t, membershipId)) return null;
+  if (t.status === 'APPROVED') return 'You now work the shift you received.';
+  if (t.status === 'PROPOSED' || t.status === 'PENDING_MANAGER_APPROVAL')
+    return 'You are still assigned to your own shift.';
+  // A shift was edited, removed or someone left, so the shift itself may have changed too.
+  if (t.status === 'INVALIDATED') return 'Check My shifts for your current schedule.';
+  return 'Your own shift stayed with you.';
+}
+
+/** The viewer is the one who has to answer now. */
+export function needsViewerAnswer(t: TradeDto, membershipId: string): boolean {
+  return t.status === 'PROPOSED' && isCounterparty(t, membershipId);
+}
+
+/** Ended without a swap, and not by the initiator's own withdrawal. */
+const RETRYABLE_STATUSES: ReadonlySet<TradeStatus> = new Set([
+  'DECLINED',
+  'REJECTED',
+  'EXPIRED',
+  'INVALIDATED',
+]);
+
+/**
+ * A request the viewer started that ended without a swap and whose shift has not started: they
+ * may want to pick another option. Nothing is retried or converted for them.
+ */
+export function canTryAgain(t: TradeDto, membershipId: string, now = Date.now()): boolean {
+  return (
+    t.initiatorMembershipId === membershipId &&
+    RETRYABLE_STATUSES.has(t.status) &&
+    Date.parse(t.initiatorShift.startAt) > now
+  );
 }
 
 function invalidatedSentence(t: TradeDto): string {

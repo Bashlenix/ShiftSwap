@@ -275,12 +275,12 @@ Key properties:
 
 ## 12. Frontend Architecture
 
-Eleven screens (My Trades added with ADR-29), mobile-first for employees, desktop-first for managers. Server data lives only in TanStack Query; no Redux/Zustand.
+Eleven screens (My Trades added with ADR-29, since turned into My Requests), mobile-first for employees, desktop-first for managers. The employee screens share one flow: My Shifts → Change this shift → Exchange or Give away; Find Extra Shifts for open shifts and give-aways; My Requests for the status of all three. They only compose the existing offer and trade endpoints, no API was added. Server data lives only in TanStack Query; no Redux/Zustand.
 
 | # | Screen | Route | Audience |
 | --- | --- | --- | --- |
 | 1 | My Shifts | `/orgs/:orgId/me/shifts` | Employee |
-| 2 | Open Offers | `/orgs/:orgId/offers` | Employee |
+| 2 | Find Extra Shifts (open shifts and give-aways the caller may take; one offer via `/offers/:offerId`) | `/orgs/:orgId/offers` | Employee |
 | 3 | Availability | `/orgs/:orgId/me/availability` | Employee |
 | 4 | Notifications | `/orgs/:orgId/notifications` (or header dropdown) | All |
 | 5 | Schedule (week grid) | `/orgs/:orgId/schedule?week=2026-W44` | Manager+ |
@@ -289,7 +289,7 @@ Eleven screens (My Trades added with ADR-29), mobile-first for employees, deskto
 | 8 | Import / Export | `/orgs/:orgId/import` | Manager+ |
 | 9 | Org Settings | `/orgs/:orgId/settings` | Admin |
 | 10 | Audit Log | `/orgs/:orgId/audit` | Manager+ |
-| 11 | My Trades (exchanges sent/received; detail) | `/orgs/:orgId/me/trades`, `/orgs/:orgId/me/trades/:tradeId` | Employee |
+| 11 | My Requests (exchanges, give-aways, requests to take a shift; exchange detail) | `/orgs/:orgId/me/requests`, `/orgs/:orgId/me/trades/:tradeId`; `/orgs/:orgId/me/trades` redirects to My Requests | Employee |
 | — | Sign-in / sign-up | `/login` (own form, Better Auth) | Public |
 | — | Invite acceptance | `/invites/:token` | Public → auth |
 | — | Org picker / create org | `/orgs` | Authenticated |

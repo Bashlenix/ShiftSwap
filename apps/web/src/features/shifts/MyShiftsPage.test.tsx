@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithOrg, TEST_ORG } from '../../test-utils';
 import { MyShiftsPage } from './MyShiftsPage';
-import { incoming, trade, tradeShift } from '../trades/test-fixtures';
+import { incoming, option, trade, tradeShift } from '../trades/test-fixtures';
 
 const apiFetch = vi.hoisted(() => vi.fn());
 const apiSend = vi.hoisted(() => vi.fn());
@@ -46,6 +46,7 @@ function setup(shifts: unknown[], offers: unknown[] = [], trades: unknown[] = []
   apiFetch.mockImplementation((path: string) => {
     if (path.includes('/shifts')) return Promise.resolve(shifts);
     if (path.includes('/offers')) return Promise.resolve(offers);
+    if (path.includes('/trades/options')) return Promise.resolve([option()]);
     if (path.includes('/trades?')) return Promise.resolve(trades);
     if (path.includes('/skills')) return Promise.resolve([{ id: 'sk1', name: 'Barista' }]);
     return Promise.reject(new Error('unexpected ' + path));
@@ -62,8 +63,7 @@ describe('MyShiftsPage', () => {
   it('requests mine=true with ISO instants and renders skill names and location', async () => {
     setup([shift('s1', 48)]);
     renderWithOrg(<MyShiftsPage />);
-    expect(await screen.findByText('Barista')).toBeVisible();
-    expect(screen.getByText('Front')).toBeVisible();
+    expect(await screen.findByText('Front · Barista')).toBeVisible();
     const call = apiFetch.mock.calls.map((c) => c[0] as string).find((p) => p.includes('/shifts'))!;
     expect(call).toMatch(/^\/api\/v1\/orgs\/org-1\/shifts\?/);
     expect(call).toContain('mine=true');
@@ -73,7 +73,7 @@ describe('MyShiftsPage', () => {
   it('keeps the empty feedback live region from adding space under the header', async () => {
     setup([shift('s1', 48)]);
     renderWithOrg(<MyShiftsPage />);
-    await screen.findByText('Barista');
+    await screen.findByText('Front · Barista');
     const region = document.querySelector('[aria-live="polite"][tabindex="-1"]')!;
     expect(region).toBeEmptyDOMElement();
     // Collapses when empty (cancels the gap-4 above it) instead of reserving min-h-6.
@@ -81,237 +81,313 @@ describe('MyShiftsPage', () => {
     expect(region).not.toHaveClass('min-h-6');
   });
 
-  it('offers a shift after confirming in a dialog', async () => {
+  const CHANGE = /^Change this shift: /;
+  const openChange = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: CHANGE }));
+    return screen.findByRole('dialog', { name: 'Change this shift' });
+  };
+  const chooseGiveAway = async () => {
+    const dialog = await openChange();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Give this shift away' }));
+    return screen.findByRole('dialog', { name: 'Give this shift away' });
+  };
+
+  it('lists shifts as cards with one primary action and a way to find extra shifts', async () => {
+    setup([shift('s1', 48), shift('s2', 72, { location: 'Bar' })]);
+    renderWithOrg(<MyShiftsPage />);
+    const list = await screen.findByRole('list', { name: 'Your shifts in the next 14 days' });
+    await waitFor(() =>
+      expect(within(list).getAllByRole('button', { name: CHANGE })).toHaveLength(2),
+    );
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(list).getAllByRole('button')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: 'Find extra shifts' })).toHaveAttribute(
+      'href',
+      '/orgs/org-1/offers',
+    );
+    expect(screen.getByRole('link', { name: 'See My requests' })).toHaveAttribute(
+      'href',
+      '/orgs/org-1/me/requests',
+    );
+  });
+
+  it('"Change this shift" offers exactly an exchange and a give-away, with consequences', async () => {
     setup([shift('s1', 48)]);
     renderWithOrg(<MyShiftsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Offer this shift' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await openChange();
+    expect(dialog).toHaveTextContent('Front');
+    expect(dialog).toHaveTextContent(/\d{2}:\d{2}–\d{2}:\d{2}/);
+    expect(dialog).toHaveTextContent('The shift stays yours until a change is approved.');
+    expect(
+      within(dialog).getByRole('button', { name: 'Exchange this shift' }),
+    ).toHaveAccessibleDescription(/keep working hours/);
+    expect(
+      within(dialog).getByRole('button', { name: 'Give this shift away' }),
+    ).toHaveAccessibleDescription(/fewer hours/);
     expect(apiSend).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(apiSend).not.toHaveBeenCalled();
+  });
+
+  it('gives a shift away only after an explicit confirmation that explains the consequences', async () => {
+    setup([shift('s1', 48)]);
+    renderWithOrg(<MyShiftsPage />);
+    const dialog = await chooseGiveAway();
+    expect(dialog).toHaveTextContent('The shift stays yours until then.');
+    expect(dialog).toHaveTextContent('It is not guaranteed that someone takes it.');
+    expect(dialog).toHaveTextContent('Once approved, you have fewer scheduled hours.');
+    expect(apiSend).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Give shift away' }));
     await waitFor(() =>
       expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/offers', {
         shiftId: 's1',
         kind: 'GIVE_AWAY',
       }),
     );
+    expect(apiSend).toHaveBeenCalledTimes(1);
   });
 
-  it('announces success, names the shift in the dialog and moves focus to feedback', async () => {
+  it('can go back from the give-away step without sending anything', async () => {
     setup([shift('s1', 48)]);
     renderWithOrg(<MyShiftsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Offer this shift' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Front');
-    expect(dialog).toHaveTextContent(/\d{2}:\d{2}–\d{2}:\d{2}/);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
-    const note = await screen.findByText('Shift offered.');
+    const dialog = await chooseGiveAway();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
+    const first = await screen.findByRole('dialog', { name: 'Change this shift' });
+    await waitFor(() =>
+      expect(within(first).getByRole('heading', { name: 'Change this shift' })).toHaveFocus(),
+    );
+    expect(apiSend).not.toHaveBeenCalled();
+  });
+
+  it('announces the give-away, says the shift stays mine and moves focus to feedback', async () => {
+    setup([shift('s1', 48)]);
+    renderWithOrg(<MyShiftsPage />);
+    const dialog = await chooseGiveAway();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Give shift away' }));
+    const note = await screen.findByText(
+      'Shift offered to your colleagues. It stays yours until a manager approves someone.',
+    );
     expect(note.parentElement).toHaveAttribute('aria-live', 'polite');
     await waitFor(() => expect(note.parentElement).toHaveFocus());
   });
 
-  it('announces a withdrawn offer', async () => {
+  it('shows the exchange result even after an earlier give-away error', async () => {
+    const { ApiError } = await import('../../lib/api');
+    setup([shift('s1', 48)]);
+    apiSend.mockRejectedValueOnce(
+      new ApiError(409, { error: { code: 'OFFER_ALREADY_OPEN', message: 'x' } }),
+    );
+    renderWithOrg(<MyShiftsPage />);
+    const giveAway = await chooseGiveAway();
+    await userEvent.click(within(giveAway).getByRole('button', { name: 'Give shift away' }));
+    await screen.findByRole('alert');
+    const first = await openChange();
+    await userEvent.click(within(first).getByRole('button', { name: 'Exchange this shift' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Choose exchange with Ben, / }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Send exchange request' }));
+    expect(await screen.findByText(/^Exchange request sent to Ben\./)).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('exchanges through the existing trade endpoint after a review step', async () => {
+    setup([shift('s1', 48)]);
+    renderWithOrg(<MyShiftsPage />);
+    const first = await openChange();
+    await userEvent.click(within(first).getByRole('button', { name: 'Exchange this shift' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Exchange this shift' });
+    expect(dialog).toHaveTextContent(/colleague must accept/i);
+    expect(dialog).toHaveTextContent(/manager must approve/i);
+    expect(apiFetch).toHaveBeenCalledWith('/api/v1/orgs/org-1/trades/options?shiftId=s1');
+    await userEvent.click(
+      await within(dialog).findByRole('button', { name: /^Choose exchange with Ben, / }),
+    );
+    expect(apiSend).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send exchange request' }));
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/trades', {
+        myShiftId: 's1',
+        theirShiftId: 's9',
+      }),
+    );
+    const note = await screen.findByText(/^Exchange request sent to Ben\./);
+    expect(note).toHaveTextContent('Your shift does not change until then.');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('never turns an exchange without options into a give-away', async () => {
+    setup([shift('s1', 48)]);
+    const base = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation((p: string) =>
+      p.includes('/trades/options') ? Promise.resolve([]) : base(p),
+    );
+    renderWithOrg(<MyShiftsPage />);
+    const first = await openChange();
+    await userEvent.click(within(first).getByRole('button', { name: 'Exchange this shift' }));
+    expect(await screen.findByText('No compatible exchanges right now')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('dialog', { name: 'Change this shift' })).toBeVisible();
+    expect(apiSend).not.toHaveBeenCalled();
+  });
+
+  it('shows an offered shift as still mine and withdraws it with the offer version', async () => {
     const s = shift('s1', 48, { openOfferId: 'of-s1' });
-    setup([s], [offerFor(s)]);
+    setup([s], [offerFor(s, { pendingCount: 2 })]);
     renderWithOrg(<MyShiftsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Withdraw offer' }));
-    expect(await screen.findByText('Offer withdrawn.')).toBeVisible();
-  });
-
-  it('uses the org lead time (240 min) to hide the offer button', async () => {
-    setup([shift('s1', 3), shift('s2', 5, { location: 'Bar' })]);
-    renderWithOrg(<MyShiftsPage />, { ...TEST_ORG, offerLeadTimeMin: 240 });
-    await screen.findByText('Bar');
-    expect(screen.getAllByRole('button', { name: 'Offer this shift' })).toHaveLength(1);
-  });
-
-  it('hides the offer button when an offer is open or start is within 2 hours', async () => {
-    const open = shift('s1', 48, { openOfferId: 'of-s1' });
-    const soon = shift('s2', 1);
-    setup([open, soon], [offerFor(open)]);
-    renderWithOrg(<MyShiftsPage />);
-    await screen.findAllByText('Barista');
-    expect(screen.queryByRole('button', { name: 'Offer this shift' })).toBeNull();
-  });
-
-  it('withdraws an own open give-away with the offer version', async () => {
-    const s = shift('s1', 48, { openOfferId: 'of-s1' });
-    setup([s], [offerFor(s)]);
-    renderWithOrg(<MyShiftsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Withdraw offer' }));
+    expect(await screen.findByText('Offered to colleagues')).toBeVisible();
+    expect(
+      await screen.findByText(
+        '2 colleagues want it. Still your shift until a manager approves. To choose something else, withdraw the offer first.',
+      ),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /^Withdraw offer: / }));
     await waitFor(() =>
       expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/offers/of-s1/cancel', {
         version: 3,
       }),
     );
+    expect(await screen.findByText('Offer withdrawn. The shift stays yours.')).toBeVisible();
   });
 
-  it('lists my offers with text status badges', async () => {
-    const s = shift('s1', 48);
-    setup([s], [offerFor(s, { status: 'FILLED' })]);
+  it('does not allow a second request on a shift that is already offered', async () => {
+    const s = shift('s1', 48, { openOfferId: 'of-s1' });
+    setup([s], [offerFor(s)]);
     renderWithOrg(<MyShiftsPage />);
-    const section = await screen.findByRole('region', { name: 'My offers' });
-    expect(await within(section).findByText('Filled')).toBeVisible();
+    await screen.findByRole('button', { name: /^Withdraw offer: / });
+    expect(screen.queryByRole('button', { name: CHANGE })).not.toBeInTheDocument();
   });
 
-  it('shows the interested count only while the offer is open', async () => {
-    const a = shift('s1', 48);
-    const b = shift('s2', 72);
-    setup(
-      [a, b],
-      [offerFor(a, { pendingCount: 2 }), offerFor(b, { status: 'APPROVED', pendingCount: 0 })],
-    );
+  it('uses the org lead time (240 min) to stop late changes and says why', async () => {
+    setup([shift('s1', 3), shift('s2', 5, { location: 'Bar' })]);
+    renderWithOrg(<MyShiftsPage />, { ...TEST_ORG, offerLeadTimeMin: 240 });
+    await waitFor(() => expect(screen.getAllByRole('button', { name: CHANGE })).toHaveLength(1));
+    expect(screen.getByText('Starts too soon to be changed.')).toBeVisible();
+  });
+
+  it('does not offer a change for a shift that already started', async () => {
+    setup([shift('s2', -1)]);
     renderWithOrg(<MyShiftsPage />);
-    const section = await screen.findByRole('region', { name: 'My offers' });
-    await within(section).findByText('Approved');
-    const [, open, approved] = within(section).getAllByRole('row');
-    expect(within(open).getAllByRole('cell').at(-1)).toHaveTextContent('2');
-    expect(within(approved).getAllByRole('cell').at(-1)).toHaveTextContent('—');
+    expect(await screen.findByText('Starts too soon to be changed.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: CHANGE })).not.toBeInTheDocument();
   });
 
-  it('lists accepted-only offers under My acceptances, not My offers', async () => {
-    const s = shift('s1', 48, { assignedMembershipId: 'mem-9' });
-    setup(
-      [],
-      [
-        offerFor(s, {
-          status: 'FILLED',
-          originalOwnerMembershipId: 'mem-9',
-          myAcceptanceStatus: 'NOT_SELECTED',
-        }),
-      ],
-    );
-    renderWithOrg(<MyShiftsPage />);
-    const acceptances = await screen.findByRole('region', { name: 'My acceptances' });
-    expect(await within(acceptances).findByText('Not selected')).toBeVisible();
-    expect(within(acceptances).getByText('Barista')).toBeVisible();
-    expect(
-      within(screen.getByRole('table', { name: 'Shifts you have asked to take' })).getAllByRole(
-        'row',
-      ),
-    ).toHaveLength(2);
-    const offers = screen.getByRole('region', { name: 'My offers' });
-    expect(within(offers).getByText('You have not offered any shifts.')).toBeVisible();
-    expect(within(offers).queryByText('Approved')).toBeNull();
-    expect(within(offers).queryByText('Filled')).toBeNull();
-  });
-
-  it('shows an empty state for My acceptances', async () => {
-    setup([]);
-    renderWithOrg(<MyShiftsPage />);
-    expect(await screen.findByText('You have not asked to take any shifts.')).toBeVisible();
-  });
-
-  it('shows errors in an alert region', async () => {
+  it('shows give-away errors in an alert region', async () => {
     const { ApiError } = await import('../../lib/api');
     setup([shift('s1', 48)]);
     apiSend.mockRejectedValue(
       new ApiError(409, { error: { code: 'OFFER_ALREADY_OPEN', message: 'x' } }),
     );
     renderWithOrg(<MyShiftsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Offer this shift' }));
-    await userEvent.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }),
+    const dialog = await chooseGiveAway();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Give shift away' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This shift is already offered to your colleagues.',
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent('This shift is already offered.');
   });
 
-  it('explains a 409 TRADE_CONFLICT when offering a shift that is in an exchange', async () => {
+  it('explains a 409 TRADE_CONFLICT when giving away a shift that is in an exchange', async () => {
     const { ApiError } = await import('../../lib/api');
     setup([shift('s1', 48)]);
     apiSend.mockRejectedValue(
       new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } }),
     );
     renderWithOrg(<MyShiftsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Offer this shift' }));
-    await userEvent.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }),
-    );
+    const dialog = await chooseGiveAway();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Give shift away' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'This shift is in an exchange. Withdraw or finish the exchange first.',
+      'This shift is in an exchange request. Withdraw or finish that request first.',
     );
   });
 
-  describe('Exchange', () => {
-    it('shows Exchange on a future shift and opens the dialog', async () => {
-      setup([shift('s1', 48)]);
+  it('shows loading, error and empty states', async () => {
+    setup([]);
+    renderWithOrg(<MyShiftsPage />);
+    expect(screen.getByText('Loading…')).toBeVisible();
+    expect(await screen.findByText('You have no shifts in the next 14 days.')).toBeVisible();
+  });
+
+  it('says so when the shifts cannot be loaded', async () => {
+    setup([]);
+    const base = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation((p: string) =>
+      p.includes('/shifts') ? Promise.reject(new Error('x')) : base(p),
+    );
+    renderWithOrg(<MyShiftsPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your shifts.');
+  });
+
+  describe('shifts in an exchange', () => {
+    it('shows a pending exchange as still my shift and links to the request', async () => {
+      const t = incoming({ id: 't7', counterpartyShift: tradeShift('s1', 48) });
+      setup([shift('s1', 48)], [], [t]);
       renderWithOrg(<MyShiftsPage />);
-      await userEvent.click(await screen.findByRole('button', { name: 'Exchange' }));
-      expect(await screen.findByRole('dialog', { name: /exchange/i })).toBeVisible();
+      const link = await screen.findByRole('link', { name: 'View exchange request' });
+      expect(link).toHaveAttribute('href', '/orgs/org-1/me/trades/t7');
+      expect(screen.getByText('In an exchange request')).toBeVisible();
+      expect(
+        screen.getByText(
+          'Still your shift until a manager approves the exchange. To choose something else, withdraw the request first.',
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole('button', { name: CHANGE })).not.toBeInTheDocument();
     });
 
-    it('hides Exchange for a shift that is in an active trade', async () => {
+    it('keeps a shift I proposed to exchange locked while another stays changeable', async () => {
       const t = trade({
         initiatorShift: tradeShift('s1', 48),
         counterpartyShift: tradeShift('s99', 72),
       });
       setup([shift('s1', 48), shift('s2', 72)], [], [t]);
       renderWithOrg(<MyShiftsPage />);
-      await screen.findAllByText('Front');
-      await waitFor(() =>
-        expect(screen.getAllByRole('button', { name: 'Exchange' })).toHaveLength(1),
-      );
+      await waitFor(() => expect(screen.getAllByRole('button', { name: CHANGE })).toHaveLength(1));
+      expect(screen.getAllByRole('link', { name: 'View exchange request' })).toHaveLength(1);
     });
 
-    it('hides Exchange for a shift in an active trade where I am the counterparty', async () => {
-      const t = incoming({ counterpartyShift: tradeShift('s1', 48) });
+    it('treats a finished exchange as no hold on the shift', async () => {
+      const t = trade({ status: 'DECLINED', initiatorShift: tradeShift('s1', 48) });
       setup([shift('s1', 48)], [], [t]);
       renderWithOrg(<MyShiftsPage />);
-      await screen.findByText('Barista');
-      await waitFor(() =>
-        expect(apiFetch.mock.calls.some((c) => String(c[0]).includes('/trades'))).toBe(true),
-      );
-      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: CHANGE })).toBeVisible();
+      expect(screen.queryByText('In an exchange request')).not.toBeInTheDocument();
     });
 
-    it('hides Exchange for a shift with an open offer or already started', async () => {
-      const s = shift('s1', 48, { openOfferId: 'of-s1' });
-      setup([s, shift('s2', -1)], [offerFor(s)]);
+    it('points to My requests when a colleague waits for my answer', async () => {
+      setup([shift('s1', 48)], [], [incoming()]);
       renderWithOrg(<MyShiftsPage />);
-      await screen.findAllByText('Front');
-      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
-    });
-
-    it('hides Exchange inside the org lead-time window', async () => {
-      setup([shift('s1', 3), shift('s2', 5, { location: 'Bar' })]);
-      renderWithOrg(<MyShiftsPage />, { ...TEST_ORG, offerLeadTimeMin: 240 });
-      await screen.findByText('Bar');
-      await waitFor(() =>
-        expect(screen.getAllByRole('button', { name: 'Exchange' })).toHaveLength(1),
+      expect(
+        await screen.findByText(/A colleague asked to exchange shifts with you\./),
+      ).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Answer in My requests' })).toHaveAttribute(
+        'href',
+        '/orgs/org-1/me/requests',
       );
     });
 
-    it('hides Offer and links "In an exchange" when the shift is held by a trade', async () => {
-      const t = incoming({ id: 't7', counterpartyShift: tradeShift('s1', 48) });
-      setup([shift('s1', 48)], [], [t]);
-      renderWithOrg(<MyShiftsPage />);
-      const link = await screen.findByRole('link', { name: 'In an exchange' });
-      expect(link).toHaveAttribute('href', '/orgs/org-1/me/trades/t7');
-      expect(screen.queryByRole('button', { name: 'Offer this shift' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
-    });
-
-    it('does not offer Exchange or Offer while trades could not be loaded', async () => {
+    it('does not offer a change while trades could not be loaded, and says why', async () => {
       setup([shift('s1', 48)]);
       const base = apiFetch.getMockImplementation()!;
       apiFetch.mockImplementation((p: string) =>
         p.includes('/trades?') ? Promise.reject(new Error('x')) : base(p),
       );
       renderWithOrg(<MyShiftsPage />);
-      await screen.findByText('Barista');
-      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /offer/i })).not.toBeInTheDocument();
+      await screen.findByText(/Barista/);
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /shifts cannot be changed right now/,
+      );
+      expect(screen.queryByRole('button', { name: CHANGE })).not.toBeInTheDocument();
     });
 
-    it('does not offer Exchange or Offer while trades are still loading', async () => {
+    it('does not offer a change while trades are still loading', async () => {
       setup([shift('s1', 48)]);
       const base = apiFetch.getMockImplementation()!;
       apiFetch.mockImplementation((p: string) =>
         p.includes('/trades?') ? new Promise(() => {}) : base(p),
       );
       renderWithOrg(<MyShiftsPage />);
-      await screen.findByText('Barista');
-      expect(screen.queryByRole('button', { name: 'Exchange' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /offer/i })).not.toBeInTheDocument();
+      await screen.findByText(/Barista/);
+      expect(screen.queryByRole('button', { name: CHANGE })).not.toBeInTheDocument();
     });
   });
 });

@@ -8,7 +8,16 @@ import { useOrg } from '../org/useOrg';
 import { useTrade, useTradeMutation } from './useTrades';
 import { TradeActions } from './TradeActions';
 import { TradeStatusBadge } from './TradeStatusBadge';
-import { isParty, otherParty, partiesLabel, statusSentence, viewerSides } from './trade-copy';
+import {
+  canTryAgain,
+  isParty,
+  needsViewerAnswer,
+  otherParty,
+  partiesLabel,
+  statusSentence,
+  tradeResponsibility,
+  viewerSides,
+} from './trade-copy';
 
 function Side({
   id,
@@ -46,10 +55,10 @@ export function TradeDetailPage() {
   const { error, notice, mutation, act } = useTradeMutation(() => feedbackRef.current?.focus());
   const back = (
     <Link
-      to={`/orgs/${org.organizationId}/me/trades`}
+      to={`/orgs/${org.organizationId}/me/requests`}
       className="inline-flex min-h-11 items-center font-medium text-brand-strong underline underline-offset-2"
     >
-      Back to my trades
+      Back to my requests
     </Link>
   );
   const t = trade.data;
@@ -68,9 +77,17 @@ export function TradeDetailPage() {
                 ? `Exchange with ${otherParty(t, org.membershipId)}`
                 : `Exchange between ${partiesLabel(t)}`
             }
-            actions={<TradeStatusBadge status={t.status} />}
+            actions={
+              <TradeStatusBadge
+                status={t.status}
+                needsYou={needsViewerAnswer(t, org.membershipId)}
+              />
+            }
           />
-          <p>{statusSentence(t, org.membershipId)}</p>
+          <div className="flex flex-col gap-1">
+            <p>{statusSentence(t, org.membershipId)}</p>
+            <p className="font-medium empty:hidden">{tradeResponsibility(t, org.membershipId)}</p>
+          </div>
           <Feedback error={error} notice={notice} containerRef={feedbackRef} collapse />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {sideProps(t, org.membershipId).map((side) => (
@@ -78,6 +95,14 @@ export function TradeDetailPage() {
             ))}
           </div>
           <TradeActions trade={t} busy={mutation.isPending} onAct={act} />
+          {canTryAgain(t, org.membershipId) && (
+            <Link
+              to={`/orgs/${org.organizationId}/me/shifts`}
+              className="inline-flex min-h-11 items-center font-medium text-brand-strong underline underline-offset-2"
+            >
+              Choose another option in My shifts
+            </Link>
+          )}
         </>
       )}
     </div>

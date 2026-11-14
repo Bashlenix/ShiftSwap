@@ -1,13 +1,13 @@
 import {
-  ArrowLeftRight,
   Bell,
   Building2,
   CalendarCheck,
   CalendarDays,
+  CalendarPlus,
   ClipboardCheck,
   Clock,
   FileUp,
-  HandHelping,
+  Inbox,
   LogOut,
   ScrollText,
   Settings,
@@ -169,8 +169,8 @@ export function OrgLayout() {
 
   const myWork: NavItem[] = [
     { to: `${base}/me/shifts`, label: 'My shifts', icon: CalendarCheck },
-    { to: `${base}/offers`, label: 'Open offers', icon: HandHelping },
-    { to: `${base}/me/trades`, label: 'My trades', icon: ArrowLeftRight },
+    { to: `${base}/offers`, label: 'Find extra shifts', icon: CalendarPlus },
+    { to: `${base}/me/requests`, label: 'My requests', icon: Inbox },
     { to: `${base}/me/availability`, label: 'Availability', icon: Clock },
     { to: `${base}/notifications`, label: 'Notifications', icon: Bell, badge: unread },
   ];

@@ -17,7 +17,7 @@ import { OrgLayout } from './features/org/OrgLayout';
 import { OrgPickerPage } from './features/orgs/OrgPickerPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { MyShiftsPage } from './features/shifts/MyShiftsPage';
-import { MyTradesPage } from './features/trades/MyTradesPage';
+import { MyRequestsPage } from './features/requests/MyRequestsPage';
 import { TradeDetailPage } from './features/trades/TradeDetailPage';
 
 export const router = createBrowserRouter([
@@ -36,7 +36,9 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="me/shifts" replace /> },
           { path: 'me/shifts', element: <MyShiftsPage /> },
-          { path: 'me/trades', element: <MyTradesPage /> },
+          { path: 'me/requests', element: <MyRequestsPage /> },
+          // Older links and notification emails point at the former "My trades" list.
+          { path: 'me/trades', element: <Navigate to="../requests" relative="path" replace /> },
           { path: 'me/trades/:tradeId', element: <TradeDetailPage /> },
           { path: 'offers', element: <OpenOffersPage /> },
           { path: 'offers/:offerId', element: <OpenOffersPage /> },

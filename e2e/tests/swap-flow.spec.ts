@@ -14,7 +14,8 @@ test('main screens (before any change) have no serious or critical axe violation
   await logInToLindenhof(page, 'tom@shiftswap.test');
   for (const [nav, heading] of [
     ['My shifts', 'My shifts'],
-    ['Open offers', 'Open offers'],
+    ['Find extra shifts', 'Find extra shifts'],
+    ['My requests', 'My requests'],
     ['Schedule', 'Schedule'],
     ['Offer review', 'Review'],
   ]) {
@@ -72,41 +73,65 @@ test('Lukas now has the shift Tom approved', async ({ page }) => {
   await logInToLindenhof(page, 'lukas@shiftswap.test');
   await openPage(page, 'My shifts', 'My shifts');
   await expect(
-    page.getByRole('rowheader', { name: new RegExp(GIVE_AWAY_TIME) }).first(),
+    page
+      .getByRole('list', { name: 'Your shifts in the next 14 days' })
+      .getByRole('heading', { name: new RegExp(GIVE_AWAY_TIME) }),
   ).toBeVisible();
-  const acceptances = page.getByRole('region', { name: 'My acceptances' });
-  await expect(
-    acceptances.getByRole('row', { name: new RegExp(GIVE_AWAY_TIME) }).getByText(/^\W*Selected$/),
-  ).toBeVisible();
+  // His request is finished, and says the shift is his now.
+  await openPage(page, 'My requests', 'My requests');
+  const request = page
+    .getByRole('region', { name: 'Finished' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Taking a shift from Anna Schmidt' });
+  await expect(request).toContainText(GIVE_AWAY_TIME);
+  await expect(request.getByText(/^\W*Approved$/)).toBeVisible();
+  await expect(request.getByText('This shift is on your schedule.')).toBeVisible();
+});
+
+test('Anna sees her approved give-away as no longer hers', async ({ page }) => {
+  await logInToLindenhof(page, 'anna@shiftswap.test');
+  await openPage(page, 'My requests', 'My requests');
+  const request = page
+    .getByRole('region', { name: 'Finished' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Giving a shift away' })
+    .filter({ hasText: GIVE_AWAY_TIME });
+  await expect(request.getByText(/^\W*Approved$/)).toBeVisible();
+  await expect(request.getByText('This shift is no longer yours.')).toBeVisible();
+  await expect(request.getByRole('button')).toHaveCount(0);
 });
 
 test('Lukas is not offered the Barista open shift', async ({ page }) => {
   await logInToLindenhof(page, 'lukas@shiftswap.test');
-  await openPage(page, 'Open offers', 'Open offers');
-  // Wait for the list to render (table or empty state) before asserting absence.
+  await openPage(page, 'Find extra shifts', 'Find extra shifts');
+  // Wait for the list to render (list or empty state) before asserting absence.
   await expect(
     page
-      .getByRole('table', { name: 'Open offers you can take' })
-      .or(page.getByText('No open offers right now.')),
+      .getByRole('list', { name: 'Extra shifts you can take' })
+      .or(page.getByText('No extra shifts right now.')),
   ).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(page.getByRole('rowheader', { name: new RegExp(BARISTA_TIME) })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: new RegExp(BARISTA_TIME) })).toHaveCount(0);
 });
 
 test('Anna claims the open Barista shift', async ({ page }) => {
   await logInToLindenhof(page, 'anna@shiftswap.test');
-  await openPage(page, 'Open offers', 'Open offers');
-  const row = page.getByRole('row').filter({ hasText: BARISTA_TIME });
-  await expect(row).toBeVisible();
+  await openPage(page, 'Find extra shifts', 'Find extra shifts');
+  const card = page
+    .getByRole('list', { name: 'Extra shifts you can take' })
+    .getByRole('listitem')
+    .filter({ hasText: BARISTA_TIME });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('Open shift. It is yours as soon as you take it.');
   await expectNoSeriousAxeViolations(page);
-  await row.getByRole('button', { name: 'Claim' }).click();
-  await expect(page.getByText('Done.')).toBeVisible();
+  await card.getByRole('button', { name: /^Take this shift/ }).click();
+  await expect(page.getByText('Shift taken. It is now on your schedule.')).toBeVisible();
 
   await openPage(page, 'My shifts', 'My shifts');
   // Anna already had the 07:00–13:00 Barista shift the day before; now there are two.
   await expect(
     page
-      .getByRole('table', { name: 'Your shifts in the next 14 days' })
-      .getByRole('rowheader', { name: new RegExp(BARISTA_TIME) }),
+      .getByRole('list', { name: 'Your shifts in the next 14 days' })
+      .getByRole('heading', { name: new RegExp(BARISTA_TIME) }),
   ).toHaveCount(2);
 });

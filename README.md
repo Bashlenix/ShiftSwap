@@ -21,9 +21,9 @@ Password for every account: `ShiftSwap-Demo-2026`
 
 ### Screens
 
-- **My shifts**: your next 14 days; offer a shift as a give-away, or propose a direct exchange with a colleague's shift.
-- **My trades**: exchange requests you sent or received; accept, decline or withdraw.
-- **Open offers**: accept a give-away or claim an open shift you are allowed to take.
+- **My shifts**: your next 14 days. Each shift has one action, Change this shift, which leads to Exchange this shift (swap with a colleague's shift) or Give this shift away.
+- **Find extra shifts**: take an open shift or ask for a shift a colleague gives away; only shifts you are allowed to take are listed.
+- **My requests**: every exchange, give-away and request to take a shift, with its status, who acts next and whether the shift is still yours; answer, withdraw or cancel here.
 - **Availability**: times you can't work (hard block).
 - **Schedule** (managers): the week's roster.
 - **Offer review** (managers): candidates with score breakdown; approve one. Exchanges both colleagues agreed to wait here for approval too.
@@ -33,8 +33,8 @@ Password for every account: `ShiftSwap-Demo-2026`
 Seeded shifts are relative to today (Europe/Berlin) and reset on every API start. The seeded exchange (Lukas ↔ Mia) expires tomorrow at 11:00; restarting the API (re-seeding) restores it. Skills: Café Lindenhof has Barista, Service, Kitchen; Hotel Seeblick has Front desk.
 
 1. Log in as Tom (manager) → Offer review → open Anna's give-away offer → see each candidate's score breakdown (Lukas and Mia) → approve Lukas.
-2. Log in as Lukas → Open offers does not list the Barista open shift (he fails the daily hour limit and minimum rest).
-3. Log in as Anna → Open offers → claim the Barista shift.
+2. Log in as Lukas → Find extra shifts does not list the Barista open shift (he fails the daily hour limit and minimum rest).
+3. Log in as Anna → Find extra shifts → Take this shift on the Barista shift.
 4. Log in as Maria (admin) → Members → Add person with a fresh email → open the demo inbox (`/mailpit/`) → open the invite link → Create account → you land in Café Lindenhof as the new member. Seeded extra: Jonas Braun (`jonas@shiftswap.test`) already has a pending invite (the seed sends no email; use Resend invite on Members to get the mail).
 5. Log in as Tom → the nav shows Notifications (2 unread acceptances on Anna's give-away) → each row names who accepted whose offer, with a per-item Mark as read button next to Mark all as read. Names are looked up when a notification is shown or emailed; only IDs are stored.
 6. Log in as Maria → Members → Deactivate Mia → her future shifts show as open shifts in Schedule.
@@ -47,7 +47,7 @@ Seeded shifts are relative to today (Europe/Berlin) and reset on every API start
     - Overlapping shifts for the same person are an error (OVERLAP), within the file or against existing shifts. Imports never delete anything.
     - Export shifts as CSV (a date range of at most 366 days) from the same page.
     - The sample files never touch Mia (`E-005`), so they still work after you deactivate her in step 6. A deactivated member in the members file gives MEMBER_DEACTIVATED; a deactivated assignee in the shifts file gives ASSIGNEE_DEACTIVATED.
-11. Shift exchange: log in as Mia → My trades → Lukas asks to exchange his 17:00–23:00 shift for your 13:00–19:00 shift → Accept. Then log in as Tom → Offer review → Ready to approve → Approve; both My shifts pages now show the swapped shifts. Nothing changes until the manager approves, and nothing is approved automatically. To start one yourself: My shifts → Exchange on a shift → pick a suggested colleague shift. Do step 11 after step 2 (approving the seeded exchange changes Lukas's hours, which step 2 checks) and before step 6 (deactivating Mia closes her open exchange).
+11. Shift exchange: log in as Mia → My requests → Needs your answer: Lukas asks to exchange his 17:00–23:00 shift for your 13:00–19:00 shift → Accept. Then log in as Tom → Offer review → Ready to approve → Approve; both My shifts pages now show the swapped shifts. Nothing changes until the manager approves, and nothing is approved automatically. To start one yourself: My shifts → Change this shift → Exchange this shift → choose a suggested colleague shift → review → Send exchange request. Give this shift away is the other choice in the same dialog. My requests shows every request with its status and whether the shift is still yours. Do step 11 after step 2 (approving the seeded exchange changes Lukas's hours, which step 2 checks) and before step 6 (deactivating Mia closes her open exchange).
 
 Demo inbox: open `/mailpit/` on the app address (the same address as the app, for example `<app address>/mailpit/`).
 

@@ -67,6 +67,28 @@ describe('TradeDetailPage', () => {
     expect(await screen.findByText(/Waiting for Ben to accept or decline/)).toBeVisible();
   });
 
+  it('says the shift is still mine while pending and links back to My requests', async () => {
+    renderDetail(trade());
+    expect(await screen.findByText('You are still assigned to your own shift.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Back to my requests' })).toHaveAttribute(
+      'href',
+      '/orgs/org-1/me/requests',
+    );
+  });
+
+  it('tells the asked colleague it is their turn', async () => {
+    renderDetail(incoming({ id: 't1' }));
+    expect(await screen.findByText('Needs your answer')).toBeVisible();
+  });
+
+  it('offers a way to pick another option after a decline, without doing it for me', async () => {
+    renderDetail(trade({ status: 'DECLINED', resolutionReason: 'DECLINED' }));
+    expect(
+      await screen.findByRole('link', { name: 'Choose another option in My shifts' }),
+    ).toHaveAttribute('href', '/orgs/org-1/me/shifts');
+    expect(apiSend).not.toHaveBeenCalled();
+  });
+
   it('says it waits for the manager after acceptance', async () => {
     renderDetail(trade({ status: 'PENDING_MANAGER_APPROVAL' }));
     expect(await screen.findByText(/Waiting for a manager to approve/)).toBeVisible();

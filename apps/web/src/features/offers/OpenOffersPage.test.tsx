@@ -65,31 +65,46 @@ describe('OpenOffersPage', () => {
       route,
     );
 
-  it('shows who offered a give-away, and a dash for open shifts', async () => {
+  const ASK = /^Ask for this shift: /;
+  const TAKE = /^Take this shift: /;
+  const cards = () =>
+    within(screen.getByRole('list', { name: 'Extra shifts you can take' })).getAllByRole(
+      'listitem',
+    );
+
+  it('is titled Find extra shifts and explains each kind of shift in plain words', async () => {
     setup([offer('o1'), offer('o2', { kind: 'OPEN_SHIFT', originalOwnerName: null })]);
     renderWithOrg(<OpenOffersPage />);
-    expect(await screen.findByRole('columnheader', { name: 'Offered by' })).toBeVisible();
-    const rows = screen.getAllByRole('row').slice(1);
-    expect(within(rows[0]).getByText('Anna Schmidt')).toBeVisible();
-    expect(within(rows[1]).queryByText('Anna Schmidt')).toBeNull();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Find extra shifts' }),
+    ).toBeVisible();
+    await screen.findByRole('button', { name: ASK });
+    const [giveAway, open] = cards();
+    expect(giveAway).toHaveTextContent(
+      'Anna Schmidt is giving this shift away. A manager decides who gets it.',
+    );
+    expect(open).toHaveTextContent('Open shift. It is yours as soon as you take it.');
+    expect(open).not.toHaveTextContent('Anna Schmidt');
+    expect(within(open).getByRole('button', { name: TAKE })).toBeVisible();
+    expect(within(open).queryByRole('button', { name: ASK })).toBeNull();
   });
 
   it('a link to one offer shows only that offer, with a way back to all', async () => {
     setup([offer('o1'), offer('o2', { originalOwnerName: 'Ben' })]);
     renderAt('/orgs/org-1/offers/o2');
-    expect(await screen.findByText('Ben')).toBeVisible();
-    expect(screen.getAllByRole('row')).toHaveLength(2);
-    await userEvent.click(screen.getByRole('link', { name: 'Show all open offers' }));
-    expect(await screen.findByText('Anna Schmidt')).toBeVisible();
-    expect(screen.getAllByRole('row')).toHaveLength(3);
+    expect(await screen.findByText(/^Ben is giving this shift away/)).toBeVisible();
+    expect(cards()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('link', { name: 'Show all extra shifts' }));
+    expect(await screen.findByText(/^Anna Schmidt is giving this shift away/)).toBeVisible();
+    expect(cards()).toHaveLength(2);
   });
 
   it('a link to an offer that is gone says so', async () => {
     setup([offer('o1')]);
     renderAt('/orgs/org-1/offers/gone');
-    expect(await screen.findByText('This offer is no longer available to you.')).toBeVisible();
-    expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Show all open offers' })).toHaveAttribute(
+    expect(await screen.findByText('This shift is no longer available to you.')).toBeVisible();
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Show all extra shifts' })).toHaveAttribute(
       'href',
       '/orgs/org-1/offers',
     );
@@ -98,91 +113,122 @@ describe('OpenOffersPage', () => {
   it('loads scope=eligible, shows skills and the policy note, and has no detail links', async () => {
     setup([offer('o1')]);
     renderWithOrg(<OpenOffersPage />);
-    expect(await screen.findByText('Barista')).toBeVisible();
+    expect(await screen.findByText('Terrace · Barista')).toBeVisible();
     expect(apiFetch).toHaveBeenCalledWith('/api/v1/orgs/org-1/offers?scope=eligible');
     expect(screen.getByText(/company policy, not legal compliance/)).toBeVisible();
     expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
 
-  it('accepts a give-away offer', async () => {
+  it('asks for a give-away through the acceptance endpoint and says it is not mine yet', async () => {
     setup([offer('o1')]);
     renderWithOrg(<OpenOffersPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    await userEvent.click(await screen.findByRole('button', { name: ASK }));
     await waitFor(() =>
       expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/offers/o1/acceptances'),
     );
-    expect(await screen.findByText('Done.')).toBeVisible();
+    const note = await screen.findByText(
+      'Request sent. A manager decides who gets the shift; it is not yours yet.',
+    );
+    await waitFor(() => expect(note.parentElement).toHaveFocus());
   });
 
-  it('withdraws an existing acceptance', async () => {
+  it('withdraws an existing request', async () => {
     setup([offer('o1', { myAcceptanceStatus: 'PENDING' })]);
     renderWithOrg(<OpenOffersPage />);
-    expect(await screen.findByText('Pending')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Withdraw acceptance' }));
+    expect(await screen.findByText('Awaiting manager')).toBeVisible();
+    expect(screen.queryByRole('button', { name: ASK })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /^Withdraw request: / }));
     await waitFor(() =>
       expect(apiSend).toHaveBeenCalledWith('DELETE', '/api/v1/orgs/org-1/offers/o1/acceptances/me'),
     );
+    expect(await screen.findByText('Request withdrawn.')).toBeVisible();
   });
 
-  it('shows Selected as text with no button', async () => {
+  it('shows an approved request as text with no button', async () => {
     setup([offer('o1', { myAcceptanceStatus: 'SELECTED' })]);
     renderWithOrg(<OpenOffersPage />);
-    expect(await screen.findByText('Selected')).toBeVisible();
+    expect(await screen.findByText('Approved')).toBeVisible();
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('lets an invalidated acceptance be re-accepted, with an explanation', async () => {
+  it('lets an invalidated request be sent again, with an explanation', async () => {
     setup([offer('o1', { myAcceptanceStatus: 'INVALIDATED' })]);
     renderWithOrg(<OpenOffersPage />);
     expect(
-      await screen.findByText('The shift changed — accept again if you still want it.'),
+      await screen.findByText(/The shift changed, so your earlier request was closed\./),
     ).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    await userEvent.click(screen.getByRole('button', { name: ASK }));
     await waitFor(() =>
       expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/offers/o1/acceptances'),
     );
   });
 
-  it('claims an open shift', async () => {
+  it('takes an open shift through the claim endpoint', async () => {
     setup([offer('o2', { kind: 'OPEN_SHIFT', originalOwnerMembershipId: null })]);
     renderWithOrg(<OpenOffersPage />);
-    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-    await userEvent.click(await screen.findByRole('button', { name: 'Claim' }));
+    await userEvent.click(await screen.findByRole('button', { name: TAKE }));
     await waitFor(() =>
       expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/offers/o2/claim'),
     );
+    expect(await screen.findByText('Shift taken. It is now on your schedule.')).toBeVisible();
   });
 
-  it('shows failed rules on 422', async () => {
+  it('disables the buttons while a request is being sent', async () => {
+    setup([offer('o1'), offer('o2', { kind: 'OPEN_SHIFT' })]);
+    apiSend.mockReturnValue(new Promise(() => {}));
+    renderWithOrg(<OpenOffersPage />);
+    await userEvent.click(await screen.findByRole('button', { name: TAKE }));
+    expect(screen.getByRole('button', { name: TAKE })).toBeDisabled();
+    expect(screen.getByRole('button', { name: ASK })).toBeDisabled();
+  });
+
+  it('explains in plain sentences why a shift cannot be taken (422)', async () => {
     setup([offer('o1')]);
     apiSend.mockRejectedValue(
       new ApiError(422, {
-        error: { code: 'INELIGIBLE', message: 'x', details: { failedRules: ['OVERLAP'] } },
+        error: {
+          code: 'INELIGIBLE',
+          message: 'x',
+          details: { failedRules: ['OVERLAP', 'MIN_REST'] },
+        },
       }),
     );
     renderWithOrg(<OpenOffersPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      "You can't take this shift: Overlaps another shift",
+    await userEvent.click(await screen.findByRole('button', { name: ASK }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      "You can't take this shift. You already have a shift at that time. It would leave too little rest between your shifts.",
     );
+    expect(alert).not.toHaveTextContent(/OVERLAP|MIN_REST/);
   });
 
-  it('shows the filled message on 409', async () => {
+  it('handles a shift someone else took first (409) and refreshes the list', async () => {
     setup([offer('o2', { kind: 'OPEN_SHIFT' })]);
     apiSend.mockRejectedValue(
       new ApiError(409, { error: { code: 'OFFER_ALREADY_FILLED', message: 'x' } }),
     );
     renderWithOrg(<OpenOffersPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Claim' }));
+    await userEvent.click(await screen.findByRole('button', { name: TAKE }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Someone else claimed this shift first.',
     );
+    await waitFor(() =>
+      expect(
+        apiFetch.mock.calls.filter(([p]) => String(p).includes('/offers')).length,
+      ).toBeGreaterThan(1),
+    );
   });
 
-  it('shows an empty state', async () => {
+  it('shows loading, then an empty state', async () => {
     setup([]);
     renderWithOrg(<OpenOffersPage />);
-    expect(await screen.findByText('No open offers right now.')).toBeVisible();
+    expect(screen.getByText('Loading…')).toBeVisible();
+    expect(await screen.findByText('No extra shifts right now.')).toBeVisible();
+  });
+
+  it('shows an error when the shifts cannot be loaded', async () => {
+    apiFetch.mockRejectedValue(new Error('x'));
+    renderWithOrg(<OpenOffersPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load extra shifts.');
   });
 });

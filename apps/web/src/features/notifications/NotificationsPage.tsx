@@ -20,10 +20,10 @@ interface Page {
 }
 
 const LABELS: [suffix: string, label: string][] = [
-  ['/offers', 'Open offers'],
+  ['/offers', 'Find extra shifts'],
   ['/me/shifts', 'My shifts'],
   ['/review', 'Offer review'],
-  ['/me/trades', 'My trades'],
+  ['/me/trades', 'My requests'],
 ];
 
 /** Same target as the email deep link; none when that is this page itself. */
@@ -31,7 +31,8 @@ function linkFor(n: NotificationDto, orgId: string): { to: string; label: string
   const to = notificationPath(orgId, n);
   const rest = to.slice(`/orgs/${orgId}`.length);
   // A link to one open offer opens just that offer.
-  if (rest.startsWith('/offers/')) return { to, label: 'View offer' };
+  if (rest.startsWith('/offers/')) return { to, label: 'View shift' };
+  if (rest.startsWith('/me/trades/')) return { to, label: 'View exchange request' };
   const hit = LABELS.find(([p]) => rest === p || rest.startsWith(`${p}/`));
   return hit ? { to, label: hit[1] } : null;
 }
