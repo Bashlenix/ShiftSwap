@@ -35,8 +35,8 @@ test('Availability, My shifts, My requests and Find extra shifts fit a 320 px sc
   for (const [nav, heading] of [
     ['Availability', 'Availability'],
     ['My shifts', 'My shifts'],
-    ['My requests', 'My requests'],
-    ['Find extra shifts', 'Find extra shifts'],
+    ['Requests', 'My requests'],
+    ['Extra shifts', 'Find extra shifts'],
   ]) {
     await openPage(page, nav, heading);
     await expect(page.getByText('Loading…')).toHaveCount(0);

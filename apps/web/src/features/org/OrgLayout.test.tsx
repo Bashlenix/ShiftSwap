@@ -74,11 +74,11 @@ describe('OrgLayout', () => {
       'href',
       '/orgs/o1/me/shifts',
     );
-    expect(screen.getByRole('link', { name: 'Find extra shifts' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Extra shifts' })).toHaveAttribute(
       'href',
       '/orgs/o1/offers',
     );
-    expect(screen.getByRole('link', { name: 'My requests' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Requests' })).toHaveAttribute(
       'href',
       '/orgs/o1/me/requests',
     );

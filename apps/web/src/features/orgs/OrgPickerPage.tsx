@@ -14,7 +14,7 @@ const ACCESS_LABEL: Record<AccessLevel, string> = {
 };
 
 const card =
-  'group flex h-full min-h-24 items-center gap-4 rounded-card border bg-surface p-4 shadow-soft motion-safe:transition hover:border-brand hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
+  'group flex h-full min-h-24 items-center gap-4 rounded-card border bg-surface p-4 shadow-soft motion-safe:transition hover:border-accent hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
 
 export function OrgPickerPage() {
   const { data, isPending, isError } = useMe();
@@ -23,13 +23,13 @@ export function OrgPickerPage() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-slate-200 bg-surface">
+      <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2">
           <Wordmark />
           <div className="ml-auto flex items-center gap-1">
             <Link
               to="/account"
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-brand-strong underline-offset-4 hover:underline"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-accent underline-offset-4 hover:underline"
             >
               <UserRound aria-hidden="true" className="size-4" />
               Account
@@ -59,16 +59,16 @@ export function OrgPickerPage() {
               <Link
                 to={`/orgs/${m.organizationId}`}
                 aria-label={`${m.organizationName} · ${ACCESS_LABEL[m.accessLevel]}`}
-                className={`${card} border-slate-200`}
+                className={`${card} border-line`}
               >
                 <span
                   aria-hidden="true"
-                  className="grid size-11 shrink-0 place-items-center rounded-full bg-indigo-50 text-lg font-semibold text-brand-strong"
+                  className="grid size-11 shrink-0 place-items-center rounded-full bg-accent-soft text-lg font-semibold text-accent"
                 >
                   {m.organizationName.trim().charAt(0).toUpperCase()}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
-                  <span className="max-w-full truncate font-semibold text-slate-900">
+                  <span className="max-w-full truncate font-semibold text-fg">
                     {m.organizationName}
                   </span>
                   <Badge tone={m.accessLevel === 'EMPLOYEE' ? 'neutral' : 'brand'}>
@@ -77,7 +77,7 @@ export function OrgPickerPage() {
                 </span>
                 <ChevronRight
                   aria-hidden="true"
-                  className="size-5 shrink-0 text-muted group-hover:text-brand"
+                  className="size-5 shrink-0 text-muted group-hover:text-accent"
                 />
               </Link>
             </li>
@@ -85,7 +85,7 @@ export function OrgPickerPage() {
           <li>
             <Link
               to="/orgs/new"
-              className={`${card} border-dashed border-control font-medium text-brand-strong shadow-none`}
+              className={`${card} border-dashed border-control font-medium text-accent shadow-none`}
             >
               <span
                 aria-hidden="true"

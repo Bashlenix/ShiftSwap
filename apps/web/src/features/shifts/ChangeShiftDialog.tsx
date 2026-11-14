@@ -1,6 +1,8 @@
 import type { ShiftDto } from '@shiftswap/shared';
-import { ArrowLeftRight, ChevronRight, HandHelping, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ComponentProps } from 'react';
+import { ArrowLeftRight, Send, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { DateTile, shiftHours, ShiftTimeHeading } from '../../components/ShiftWhen';
+import { ActionTile } from '../../components/ui/action-tile';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -9,8 +11,8 @@ import {
   DialogDescription,
   DialogTitle,
 } from '../../components/ui/dialog';
-import { formatShiftTime } from '../../lib/format';
 import { useOrg } from '../org/useOrg';
+import { useSkillNames } from '../org/useSkillNames';
 import { ExchangePicker } from '../trades/ExchangePicker';
 
 type Step = 'choose' | 'exchange' | 'giveAway';
@@ -21,42 +23,12 @@ const TITLES: Record<Step, string> = {
   giveAway: 'Give this shift away',
 };
 
-function Choice({
-  icon: Icon,
-  title,
-  text,
-  onClick,
-}: {
-  icon: LucideIcon;
-  title: string;
-  text: string;
-  onClick: () => void;
-}) {
-  const id = useId();
-  // The button holds only the title, so its visible text is its accessible name; the stretched
-  // ::after makes the whole card the tap target.
-  return (
-    <div className="relative flex items-center gap-3 rounded-card border border-control bg-surface p-4 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand hover:bg-slate-100 motion-safe:transition-colors">
-      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-indigo-50 text-brand-strong">
-        <Icon aria-hidden="true" className="size-5" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <button
-          type="button"
-          aria-describedby={id}
-          onClick={onClick}
-          className="min-h-11 text-left font-medium outline-none after:absolute after:inset-0 after:rounded-card"
-        >
-          {title}
-        </button>
-        <span id={id} className="-mt-2 text-sm text-slate-700">
-          {text}
-        </span>
-      </span>
-      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
-    </div>
-  );
-}
+/** What a give-away means, in the order an employee asks: who, until when, what it costs. */
+const GIVE_AWAY_FACTS = [
+  'Colleagues who are allowed to take it can ask for it. A manager approves who gets it.',
+  'The shift stays yours until then. It is not guaranteed that someone takes it.',
+  'Once approved, you have fewer scheduled hours.',
+];
 
 function Steps({
   shift,
@@ -68,6 +40,7 @@ function Steps({
   onGiveAway: (shift: ShiftDto) => void;
 }) {
   const org = useOrg();
+  const skillNames = useSkillNames();
   const [step, setStep] = useState<Step>('choose');
   const titleRef = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
@@ -80,44 +53,68 @@ function Steps({
     moved.current = true;
     setStep(next);
   };
-  const when = `${formatShiftTime(shift.startAt, shift.endAt, org.timezone)}${shift.location ? `, ${shift.location}` : ''}`;
 
   return (
     <>
-      <DialogTitle ref={titleRef} tabIndex={-1} className="outline-none">
-        {TITLES[step]}
-      </DialogTitle>
+      <div className="flex items-start justify-between gap-3">
+        <DialogTitle ref={titleRef} tabIndex={-1} className="pt-1.5 text-xl outline-none">
+          {TITLES[step]}
+        </DialogTitle>
+        <DialogClose asChild>
+          <Button variant="ghost" className="-mt-1 -mr-2 size-11 shrink-0 px-0" aria-label="Close">
+            <X aria-hidden="true" className="size-5" />
+          </Button>
+        </DialogClose>
+      </div>
+      {/* The shift every step is about: always in view, so nobody changes the wrong one. */}
+      <div className="mt-4 flex items-center gap-4 rounded-card border border-line bg-well p-3">
+        <DateTile startAt={shift.startAt} timezone={org.timezone} className="bg-surface" />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <ShiftTimeHeading
+            as="h3"
+            startAt={shift.startAt}
+            endAt={shift.endAt}
+            timezone={org.timezone}
+            className="text-lg"
+          />
+          <p className="text-sm text-muted">
+            {skillNames(shift.requiredSkillIds)} · {shiftHours(shift.startAt, shift.endAt)}
+            {shift.location ? ` · ${shift.location}` : ''}
+          </p>
+        </div>
+      </div>
       {step === 'choose' && (
         <>
-          <DialogDescription>
-            {when}. The shift stays yours until a change is approved.
+          <DialogDescription className="sr-only">
+            Choose between an exchange and a give-away.
           </DialogDescription>
-          <div className="mt-4 flex flex-col gap-3">
-            <Choice
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <ActionTile
+              stacked
               icon={ArrowLeftRight}
-              title="Exchange this shift"
-              text="Swap with a colleague's shift, so you keep working hours."
+              title="Exchange"
+              text="Get another shift instead, so you keep working hours."
               onClick={() => go('exchange')}
             />
-            <Choice
-              icon={HandHelping}
-              title="Give this shift away"
-              text="A colleague takes it over. You may work fewer hours."
+            <ActionTile
+              stacked
+              icon={Send}
+              title="Give away"
+              text="Ask someone to take your shift. You may work fewer hours."
               onClick={() => go('giveAway')}
             />
           </div>
-          <div className="mt-6 flex justify-end">
-            <DialogClose asChild>
-              <Button variant="outline">Cancel</Button>
-            </DialogClose>
-          </div>
+          <p className="mt-4 flex items-center gap-2 text-sm text-muted">
+            <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />
+            The shift stays yours until a change is approved.
+          </p>
         </>
       )}
       {step === 'exchange' && (
         <>
           <DialogDescription>
-            {when}. Pick a colleague&apos;s shift to swap with. The colleague must accept and a
-            manager must approve. Your shift does not change until then.
+            Pick a colleague&apos;s shift to swap with. The colleague must accept and a manager must
+            approve. Your shift does not change until then.
           </DialogDescription>
           <div className="mt-4">
             <ExchangePicker
@@ -130,19 +127,29 @@ function Steps({
       )}
       {step === 'giveAway' && (
         <>
-          <DialogDescription>{when}.</DialogDescription>
-          <ul className="mt-3 flex list-disc flex-col gap-1.5 pl-5 text-sm text-slate-700">
-            <li>
-              Colleagues who are allowed to take it can ask for it. A manager approves who gets it.
-            </li>
-            <li>The shift stays yours until then. It is not guaranteed that someone takes it.</li>
-            <li>Once approved, you have fewer scheduled hours.</li>
+          <DialogDescription className="sr-only">
+            What giving this shift away means for you.
+          </DialogDescription>
+          <ul className="mt-4 flex flex-col gap-3 text-sm text-fg-soft">
+            {GIVE_AWAY_FACTS.map((fact, i) => (
+              <li key={fact} className="flex gap-3">
+                <span
+                  aria-hidden="true"
+                  className="grid size-6 shrink-0 place-items-center rounded-full bg-raised text-xs font-semibold text-fg"
+                >
+                  {i + 1}
+                </span>
+                <span>{fact}</span>
+              </li>
+            ))}
           </ul>
-          <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="outline" onClick={() => go('choose')}>
+          <div className="mt-6 flex flex-col gap-2">
+            <Button size="lg" onClick={() => onGiveAway(shift)}>
+              Give shift away
+            </Button>
+            <Button variant="ghost" onClick={() => go('choose')}>
               Back
             </Button>
-            <Button onClick={() => onGiveAway(shift)}>Give shift away</Button>
           </div>
         </>
       )}
@@ -152,7 +159,7 @@ function Steps({
 
 /**
  * The one entry point for changing an assigned shift: choose between an exchange and a
- * give-away, then finish that flow in the same dialog. Nothing is sent before the last step,
+ * give-away, then finish that flow in the same sheet. Nothing is sent before the last step,
  * and a failed exchange never turns into a give-away on its own.
  */
 export function ChangeShiftDialog({
@@ -170,10 +177,7 @@ export function ChangeShiftDialog({
 }) {
   return (
     <Dialog open={shift !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        className="max-h-[85vh] max-w-lg overflow-y-auto"
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
+      <DialogContent className="sm:max-w-lg" onCloseAutoFocus={onCloseAutoFocus}>
         {shift && (
           <Steps
             key={shift.id}

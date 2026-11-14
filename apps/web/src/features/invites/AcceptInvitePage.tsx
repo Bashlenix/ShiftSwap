@@ -228,7 +228,7 @@ function ValidInvite({ invite, token }: { invite: InvitePreviewDto; token: strin
           <Button onClick={() => setShowForm(true)}>Create account</Button>
           <Link
             to={loginHref}
-            className="inline-flex h-11 items-center justify-center rounded-lg border border-control bg-surface px-4 text-sm font-medium text-brand-strong hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="inline-flex h-11 items-center justify-center rounded-lg border border-control bg-surface px-4 text-sm font-medium text-accent hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             I already have an account
           </Link>
@@ -286,7 +286,7 @@ function ValidInvite({ invite, token }: { invite: InvitePreviewDto; token: strin
           <Feedback error={error} />
           {existingAccount && (
             <p>
-              <Link className="font-medium text-brand-strong underline" to={loginHref}>
+              <Link className="font-medium text-accent underline" to={loginHref}>
                 Log in
               </Link>
             </p>

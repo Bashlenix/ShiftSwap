@@ -43,11 +43,11 @@ test('Anna sees one action per shift and the two ways to change it', async ({ pa
   await card.getByRole('button', { name: /^Change this shift/ }).click();
   const choice = page.getByRole('dialog', { name: 'Change this shift' });
   await expect(choice).toContainText('The shift stays yours until a change is approved.');
-  await expect(choice.getByRole('button', { name: 'Exchange this shift' })).toBeVisible();
-  await expect(choice.getByRole('button', { name: 'Give this shift away' })).toBeVisible();
+  await expect(choice.getByRole('button', { name: 'Exchange', exact: true })).toBeVisible();
+  await expect(choice.getByRole('button', { name: 'Give away', exact: true })).toBeVisible();
 
   // Looking at exchange options sends nothing, and going back keeps the choice open.
-  await choice.getByRole('button', { name: 'Exchange this shift' }).click();
+  await choice.getByRole('button', { name: 'Exchange', exact: true }).click();
   const exchange = page.getByRole('dialog', { name: 'Exchange this shift' });
   await expect(
     exchange
@@ -60,7 +60,7 @@ test('Anna sees one action per shift and the two ways to change it', async ({ pa
   await exchange.getByRole('button', { name: 'Back' }).click();
   await page
     .getByRole('dialog', { name: 'Change this shift' })
-    .getByRole('button', { name: 'Cancel' })
+    .getByRole('button', { name: 'Close' })
     .click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(card.getByRole('button', { name: /^Change this shift/ })).toBeVisible();
@@ -81,7 +81,7 @@ test('Anna gives a shift away and still owns it while it is pending', async ({ p
   await card.getByRole('button', { name: /^Change this shift/ }).click();
   await page
     .getByRole('dialog', { name: 'Change this shift' })
-    .getByRole('button', { name: 'Give this shift away' })
+    .getByRole('button', { name: 'Give away', exact: true })
     .click();
   const confirm = page.getByRole('dialog', { name: 'Give this shift away' });
   await expect(confirm).toContainText('The shift stays yours until then.');
@@ -105,7 +105,7 @@ test('Anna gives a shift away and still owns it while it is pending', async ({ p
 
 test('Anna finds the pending give-away in My requests and withdraws it', async ({ page }) => {
   await asAnna(page);
-  await page.getByRole('link', { name: 'See My requests' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'My requests', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'My requests' })).toBeVisible();
 
   const pending = page

@@ -35,12 +35,14 @@ function Side({
   return (
     <section
       aria-labelledby={id}
-      className="flex flex-col gap-1 rounded-card border border-slate-200 bg-surface p-4"
+      className="flex flex-col gap-1 rounded-card border border-line bg-surface p-4"
     >
-      <h2 id={id} className="text-lg font-semibold">
+      <h2 id={id} className="text-xs font-semibold tracking-wider text-muted uppercase">
         {title}
       </h2>
-      <p>{formatShiftTime(shift.startAt, shift.endAt, timezone)}</p>
+      <p className="font-semibold tabular-nums">
+        {formatShiftTime(shift.startAt, shift.endAt, timezone)}
+      </p>
       <p className="text-sm text-muted">{shift.location ?? 'No location'}</p>
       <p className="text-sm text-muted">{who}</p>
     </section>
@@ -56,7 +58,7 @@ export function TradeDetailPage() {
   const back = (
     <Link
       to={`/orgs/${org.organizationId}/me/requests`}
-      className="inline-flex min-h-11 items-center font-medium text-brand-strong underline underline-offset-2"
+      className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2"
     >
       Back to my requests
     </Link>
@@ -64,7 +66,7 @@ export function TradeDetailPage() {
   const t = trade.data;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
       {back}
       {trade.isPending && <p>Loading…</p>}
       {trade.isError && <p role="alert">Could not load this exchange. It may no longer exist.</p>}
@@ -98,7 +100,7 @@ export function TradeDetailPage() {
           {canTryAgain(t, org.membershipId) && (
             <Link
               to={`/orgs/${org.organizationId}/me/shifts`}
-              className="inline-flex min-h-11 items-center font-medium text-brand-strong underline underline-offset-2"
+              className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2"
             >
               Choose another option in My shifts
             </Link>

@@ -9,6 +9,7 @@ import { Button } from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
 import { PageHeader } from '../../components/ui/page-header';
 import { apiFetch } from '../../lib/api';
+import { DateTile, shiftHours, ShiftTimeHeading } from '../../components/ShiftWhen';
 import { formatShiftTime } from '../../lib/format';
 import { orgApi, useOrg } from '../org/useOrg';
 import { APPROVED, WAITING_MANAGER } from '../requests/request-copy';
@@ -36,7 +37,7 @@ export function OpenOffersPage() {
   const allLink = (
     <Link
       to={`/orgs/${org.organizationId}/offers`}
-      className="font-medium text-brand-strong underline underline-offset-2"
+      className="font-medium text-accent underline underline-offset-2"
     >
       Show all extra shifts
     </Link>
@@ -50,11 +51,14 @@ export function OpenOffersPage() {
     );
 
   return (
-    <section aria-labelledby="open-offers-heading" className="flex flex-col gap-4">
+    <section
+      aria-labelledby="open-offers-heading"
+      className="mx-auto flex w-full max-w-2xl flex-col gap-4"
+    >
       <PageHeader
         id="open-offers-heading"
         title="Find extra shifts"
-        description="You only see shifts you are allowed to take. The rules (rest time, daily and weekly hours, skills, availability) are company policy, not legal compliance."
+        description="Shifts you are allowed to take, to work more hours."
       />
       <Feedback error={error} notice={notice} containerRef={feedbackRef} />
       {offers.isPending && <p>Loading…</p>}
@@ -91,26 +95,38 @@ export function OpenOffersPage() {
             return (
               <li
                 key={o.id}
-                className="flex flex-col gap-3 rounded-card border border-slate-200 bg-surface p-4 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4 sm:p-5"
               >
-                <div className="flex min-w-0 flex-col gap-1">
-                  <h2 className="font-medium">{when}</h2>
-                  <p className="text-sm text-muted">
-                    {o.shift.location ?? 'No location'} · {skillNames(o.shift.requiredSkillIds)}
-                  </p>
-                  <p className="text-sm text-slate-700">
+                <div className="flex items-center gap-4">
+                  <DateTile startAt={o.shift.startAt} timezone={org.timezone} />
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <ShiftTimeHeading
+                      startAt={o.shift.startAt}
+                      endAt={o.shift.endAt}
+                      timezone={org.timezone}
+                      className="text-lg"
+                    />
+                    <p className="text-sm text-muted">
+                      {skillNames(o.shift.requiredSkillIds)} ·{' '}
+                      {shiftHours(o.shift.startAt, o.shift.endAt)}
+                      {o.shift.location ? ` · ${o.shift.location}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm text-fg-soft">
                     {open
                       ? 'Open shift. It is yours as soon as you take it.'
                       : `${o.originalOwnerName ?? 'A colleague'} is giving this shift away. A manager decides who gets it.`}
                   </p>
                   {mine === 'INVALIDATED' && (
-                    <p className="text-sm text-amber-900">
+                    <p className="text-sm text-warning">
                       The shift changed, so your earlier request was closed. Ask again if you still
                       want it.
                     </p>
                   )}
                 </div>
-                <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+                <div className="flex flex-col items-start gap-3 [&>button]:w-full">
                   {requestBadge && (
                     <Badge tone={requestBadge.tone}>
                       <span aria-hidden="true">{requestBadge.symbol}</span>
@@ -163,6 +179,10 @@ export function OpenOffersPage() {
           })}
         </ul>
       )}
+      <p className="text-sm text-muted">
+        You only see shifts you are allowed to take. The rules (rest time, daily and weekly hours,
+        skills, availability) are company policy, not legal compliance.
+      </p>
     </section>
   );
 }

@@ -31,7 +31,7 @@ export function InviteResult({
   return (
     <section
       aria-label="Invite"
-      className="flex flex-col gap-2 rounded-card border border-emerald-200 bg-emerald-50 p-4"
+      className="flex flex-col gap-2 rounded-card border border-success-line bg-success-soft p-4"
     >
       <p ref={containerRef} tabIndex={-1} className="text-sm font-medium outline-none">
         Invite sent to {email}.
@@ -44,7 +44,7 @@ export function InviteResult({
           href="/mailpit/"
           target="_blank"
           rel="noopener"
-          className="text-sm font-medium text-brand-strong underline"
+          className="text-sm font-medium text-accent underline"
         >
           Open demo inbox
         </a>

@@ -4,15 +4,15 @@ import * as React from 'react';
 import { cn } from '../../lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:pointer-events-none disabled:opacity-60 [&_svg]:size-4 [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium motion-safe:transition-[background-color,transform] motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        default: 'bg-brand text-white shadow-sm hover:bg-brand-strong',
-        outline: 'border border-control bg-surface text-slate-900 hover:bg-slate-100',
-        ghost: 'text-slate-800 hover:bg-slate-100',
+        default: 'bg-brand text-on-brand hover:bg-brand/85',
+        outline: 'border border-control bg-transparent text-fg hover:bg-raised',
+        ghost: 'text-fg-soft hover:bg-raised',
       },
-      size: { default: 'h-11 px-4', sm: 'h-9 px-3', lg: 'h-12 px-6' },
+      size: { default: 'h-11 px-5', sm: 'h-9 px-4', lg: 'h-13 px-6 text-base' },
     },
     defaultVariants: { variant: 'default', size: 'default' },
   },

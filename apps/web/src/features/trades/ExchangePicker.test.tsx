@@ -48,7 +48,7 @@ describe('ExchangePicker', () => {
   it('loads options for my shift and shows name, time, location and reason labels', async () => {
     apiFetch.mockResolvedValue([option()]);
     const { container: dialog } = open();
-    expect(await within(dialog).findByText('Ben')).toBeVisible();
+    expect(await within(dialog).findByText(/^Ben · Terrace$/)).toBeVisible();
     expect(apiFetch).toHaveBeenCalledWith('/api/v1/orgs/org-1/trades/options?shiftId=s1');
     expect(dialog).toHaveTextContent('Terrace');
     expect(dialog).toHaveTextContent(/\d{2}:\d{2}–\d{2}:\d{2}/);

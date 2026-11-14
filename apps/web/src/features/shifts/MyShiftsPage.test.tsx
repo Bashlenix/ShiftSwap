@@ -63,7 +63,7 @@ describe('MyShiftsPage', () => {
   it('requests mine=true with ISO instants and renders skill names and location', async () => {
     setup([shift('s1', 48)]);
     renderWithOrg(<MyShiftsPage />);
-    expect(await screen.findByText('Front · Barista')).toBeVisible();
+    expect(await screen.findByText('Barista · 5 hours · Front')).toBeVisible();
     const call = apiFetch.mock.calls.map((c) => c[0] as string).find((p) => p.includes('/shifts'))!;
     expect(call).toMatch(/^\/api\/v1\/orgs\/org-1\/shifts\?/);
     expect(call).toContain('mine=true');
@@ -73,7 +73,7 @@ describe('MyShiftsPage', () => {
   it('keeps the empty feedback live region from adding space under the header', async () => {
     setup([shift('s1', 48)]);
     renderWithOrg(<MyShiftsPage />);
-    await screen.findByText('Front · Barista');
+    await screen.findByText('Barista · 5 hours · Front');
     const region = document.querySelector('[aria-live="polite"][tabindex="-1"]')!;
     expect(region).toBeEmptyDOMElement();
     // Collapses when empty (cancels the gap-4 above it) instead of reserving min-h-6.
@@ -88,7 +88,7 @@ describe('MyShiftsPage', () => {
   };
   const chooseGiveAway = async () => {
     const dialog = await openChange();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Give this shift away' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Give away' }));
     return screen.findByRole('dialog', { name: 'Give this shift away' });
   };
 
@@ -105,7 +105,7 @@ describe('MyShiftsPage', () => {
       'href',
       '/orgs/org-1/offers',
     );
-    expect(screen.getByRole('link', { name: 'See My requests' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'My requests' })).toHaveAttribute(
       'href',
       '/orgs/org-1/me/requests',
     );
@@ -118,14 +118,14 @@ describe('MyShiftsPage', () => {
     expect(dialog).toHaveTextContent('Front');
     expect(dialog).toHaveTextContent(/\d{2}:\d{2}–\d{2}:\d{2}/);
     expect(dialog).toHaveTextContent('The shift stays yours until a change is approved.');
-    expect(
-      within(dialog).getByRole('button', { name: 'Exchange this shift' }),
-    ).toHaveAccessibleDescription(/keep working hours/);
-    expect(
-      within(dialog).getByRole('button', { name: 'Give this shift away' }),
-    ).toHaveAccessibleDescription(/fewer hours/);
+    expect(within(dialog).getByRole('button', { name: 'Exchange' })).toHaveAccessibleDescription(
+      /keep working hours/,
+    );
+    expect(within(dialog).getByRole('button', { name: 'Give away' })).toHaveAccessibleDescription(
+      /fewer hours/,
+    );
     expect(apiSend).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(apiSend).not.toHaveBeenCalled();
   });
@@ -183,7 +183,7 @@ describe('MyShiftsPage', () => {
     await userEvent.click(within(giveAway).getByRole('button', { name: 'Give shift away' }));
     await screen.findByRole('alert');
     const first = await openChange();
-    await userEvent.click(within(first).getByRole('button', { name: 'Exchange this shift' }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Exchange' }));
     await userEvent.click(
       await screen.findByRole('button', { name: /^Choose exchange with Ben, / }),
     );
@@ -196,7 +196,7 @@ describe('MyShiftsPage', () => {
     setup([shift('s1', 48)]);
     renderWithOrg(<MyShiftsPage />);
     const first = await openChange();
-    await userEvent.click(within(first).getByRole('button', { name: 'Exchange this shift' }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Exchange' }));
     const dialog = await screen.findByRole('dialog', { name: 'Exchange this shift' });
     expect(dialog).toHaveTextContent(/colleague must accept/i);
     expect(dialog).toHaveTextContent(/manager must approve/i);
@@ -225,7 +225,7 @@ describe('MyShiftsPage', () => {
     );
     renderWithOrg(<MyShiftsPage />);
     const first = await openChange();
-    await userEvent.click(within(first).getByRole('button', { name: 'Exchange this shift' }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Exchange' }));
     expect(await screen.findByText('No compatible exchanges right now')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('dialog', { name: 'Change this shift' })).toBeVisible();

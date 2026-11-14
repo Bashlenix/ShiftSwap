@@ -7,7 +7,7 @@ import { cn } from '../../lib/utils';
  */
 export function Table({ className, ...props }: React.ComponentProps<'table'>) {
   return (
-    <div className="relative overflow-x-auto rounded-card border border-slate-200 bg-surface shadow-soft">
+    <div className="relative overflow-x-auto rounded-card border border-line bg-surface shadow-soft">
       <table className={cn('w-full border-collapse text-left text-sm', className)} {...props} />
     </div>
   );
@@ -16,18 +16,18 @@ export function Table({ className, ...props }: React.ComponentProps<'table'>) {
 export function TableCaption({ className, ...props }: React.ComponentProps<'caption'>) {
   return (
     <caption
-      className={cn('border-b border-slate-200 px-4 py-3 text-left font-medium', className)}
+      className={cn('border-b border-line px-4 py-3 text-left font-medium', className)}
       {...props}
     />
   );
 }
 
 export function THead({ className, ...props }: React.ComponentProps<'thead'>) {
-  return <thead className={cn('bg-slate-50 text-slate-700', className)} {...props} />;
+  return <thead className={cn('bg-well text-fg-soft', className)} {...props} />;
 }
 
 export function TR({ className, ...props }: React.ComponentProps<'tr'>) {
-  return <tr className={cn('border-b border-slate-200 last:border-b-0', className)} {...props} />;
+  return <tr className={cn('border-b border-line last:border-b-0', className)} {...props} />;
 }
 
 /** Column header by default; pass `scope="row"` for a row header. */
@@ -37,7 +37,7 @@ export function TH({ className, scope = 'col', ...props }: React.ComponentProps<
       scope={scope}
       className={cn(
         'px-3 py-2.5 align-middle',
-        scope === 'row' ? 'font-medium text-slate-900' : 'text-sm font-semibold',
+        scope === 'row' ? 'font-medium text-fg' : 'text-sm font-semibold',
         className,
       )}
       {...props}

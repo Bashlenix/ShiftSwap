@@ -280,13 +280,13 @@ function MembersTable() {
                   >
                     <button
                       type="button"
-                      className="-mx-1.5 inline-flex min-h-9 items-center gap-1.5 rounded-md px-1.5 font-semibold hover:bg-slate-200/60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+                      className="-mx-1.5 inline-flex min-h-9 items-center gap-1.5 rounded-md px-1.5 font-semibold hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                       onClick={() => toggleSort(c.key)}
                     >
                       {c.label}
                       <SortIcon
                         aria-hidden="true"
-                        className={cn('size-3.5', active ? 'text-brand' : 'text-muted')}
+                        className={cn('size-3.5', active ? 'text-accent' : 'text-muted')}
                       />
                     </button>
                   </TH>

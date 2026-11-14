@@ -127,7 +127,7 @@ export function SignUpPage() {
             <Feedback error={formError} />
             {exists && (
               <p>
-                <Link className="font-medium text-brand-strong underline" to={loginHref}>
+                <Link className="font-medium text-accent underline" to={loginHref}>
                   Log in
                 </Link>
               </p>
@@ -138,7 +138,7 @@ export function SignUpPage() {
           </form>
           <p className="mt-4 text-sm">
             Already have an account?{' '}
-            <Link className="font-medium text-brand-strong underline" to={loginHref}>
+            <Link className="font-medium text-accent underline" to={loginHref}>
               Log in
             </Link>
           </p>

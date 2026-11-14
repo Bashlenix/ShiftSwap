@@ -1,6 +1,7 @@
 import {
   Bell,
   Building2,
+  ChevronsUpDown,
   CalendarCheck,
   CalendarDays,
   CalendarPlus,
@@ -25,28 +26,29 @@ import { useMe } from '../orgs/useMe';
 import { useUnreadCount } from '../notifications/useUnreadCount';
 import { OrgContext, type OrgInfo } from './useOrg';
 
+// One nav element, two shapes: a bottom tab bar on phones (icon over label, thumb reach) and a
+// sidebar from `lg` up.
 const navClass = ({ isActive }: { isActive: boolean }) =>
   cn(
-    'flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3.5 text-sm font-medium whitespace-nowrap motion-safe:transition-colors lg:rounded-lg',
-    isActive
-      ? 'bg-indigo-50 text-brand-strong ring-1 ring-indigo-200 ring-inset'
-      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900',
+    'relative flex h-14 min-w-16 flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[0.65rem] leading-none font-medium whitespace-nowrap motion-safe:transition-colors lg:h-auto lg:min-h-11 lg:flex-row lg:justify-start lg:gap-2.5 lg:rounded-xl lg:px-3 lg:text-sm',
+    isActive ? 'text-fg lg:bg-raised' : 'text-muted hover:text-fg lg:hover:bg-raised/60',
   );
 
 const headerLink =
-  'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-brand-strong underline-offset-4 hover:underline';
+  'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-accent underline-offset-4 hover:underline';
 
 /**
  * On phones the pills scroll sideways, so bring the current page's pill into view when the nav
- * mounts (e.g. after a deep link to Settings). No-op when nothing overflows (the lg sidebar), so
+ * mounts (e.g. after a deep link to Settings). No-op when nothing overflows (the lg sidebar, or
+ * an employee's five tabs), so
  * it never moves the page.
  */
 function revealActivePill(nav: HTMLElement | null) {
   if (!nav || nav.scrollWidth <= nav.clientWidth) return;
   const pill = nav.querySelector('[aria-current="page"]');
   if (!pill) return;
-  // Scroll the nav row only. scrollIntoView would also scroll the window (the nav is not sticky
-  // on phones), jumping a reader back to the top whenever the row resizes.
+  // Scroll the nav row only. scrollIntoView would also scroll the window (the nav is fixed to
+  // the bottom on phones), jumping a reader back to the top whenever the row resizes.
   const navLeft = nav.getBoundingClientRect().left + nav.clientLeft;
   const { left, right } = pill.getBoundingClientRect();
   const start = left - navLeft;
@@ -68,29 +70,44 @@ interface NavItem {
 
 function NavGroup({ id, label, items }: { id: string; label: string; items: NavItem[] }) {
   return (
-    <div className="flex shrink-0 gap-1 lg:flex-col">
+    <div className="flex flex-1 shrink-0 lg:flex-none lg:flex-col lg:gap-1">
       <p
         id={id}
-        className="hidden px-3 pt-4 pb-1 text-xs font-semibold tracking-wide text-muted lg:block"
+        className="hidden px-3 pt-5 pb-1 text-xs font-semibold tracking-wider text-muted uppercase lg:block"
       >
         {label}
       </p>
-      <ul aria-labelledby={id} className="flex gap-1 lg:flex-col">
+      <ul aria-labelledby={id} className="flex flex-1 lg:flex-col lg:gap-1">
         {items.map(({ to, label: text, icon: Icon, badge }) => (
-          <li key={to}>
+          <li key={to} className="flex flex-1">
             <NavLink to={to} className={navClass}>
-              <Icon aria-hidden="true" className="size-4 shrink-0" />
-              {text}
-              {badge !== undefined && (badge > 0 ? ' ' : '')}
-              {badge !== undefined && (
-                <span
-                  aria-live="polite"
-                  className={cn(
-                    badge > 0 && 'rounded-full bg-brand px-1.5 text-xs leading-5 text-white',
-                  )}
-                >
-                  {badge > 0 ? `(${badge})` : ''}
-                </span>
+              {({ isActive }) => (
+                <>
+                  <span
+                    className={cn(
+                      'grid h-7 w-12 place-items-center rounded-full motion-safe:transition-colors lg:h-auto lg:w-auto',
+                      // Filled like the primary button: the current tab is clear without relying on text shade.
+                      isActive && 'bg-brand text-on-brand lg:bg-transparent lg:text-fg',
+                    )}
+                  >
+                    <Icon aria-hidden="true" className="size-5 shrink-0 lg:size-4" />
+                  </span>
+                  <span>
+                    {text}
+                    {badge !== undefined && (badge > 0 ? ' ' : '')}
+                    {badge !== undefined && (
+                      <span
+                        aria-live="polite"
+                        className={cn(
+                          badge > 0 &&
+                            'absolute top-1 left-1/2 ml-1.5 rounded-full bg-accent px-1.5 text-[0.65rem] leading-4 font-semibold text-on-brand lg:static lg:ml-0 lg:text-xs lg:leading-5',
+                        )}
+                      >
+                        {badge > 0 ? `(${badge})` : ''}
+                      </span>
+                    )}
+                  </span>
+                </>
               )}
             </NavLink>
           </li>
@@ -149,7 +166,7 @@ export function OrgLayout() {
     return (
       <main className="mx-auto flex max-w-md flex-col items-start gap-3 p-4 pt-16">
         <h1 className="text-2xl font-semibold tracking-tight">Organisation not found</h1>
-        <Link to="/orgs" className="font-medium text-brand-strong underline">
+        <Link to="/orgs" className="font-medium text-accent underline">
           Switch organisation
         </Link>
       </main>
@@ -169,8 +186,8 @@ export function OrgLayout() {
 
   const myWork: NavItem[] = [
     { to: `${base}/me/shifts`, label: 'My shifts', icon: CalendarCheck },
-    { to: `${base}/offers`, label: 'Find extra shifts', icon: CalendarPlus },
-    { to: `${base}/me/requests`, label: 'My requests', icon: Inbox },
+    { to: `${base}/offers`, label: 'Extra shifts', icon: CalendarPlus },
+    { to: `${base}/me/requests`, label: 'Requests', icon: Inbox },
     { to: `${base}/me/availability`, label: 'Availability', icon: Clock },
     { to: `${base}/notifications`, label: 'Notifications', icon: Bell, badge: unread },
   ];
@@ -186,27 +203,31 @@ export function OrgLayout() {
   return (
     <OrgContext.Provider value={org}>
       <div className="min-h-screen">
-        <header className="z-30 border-b border-slate-200 bg-surface sm:sticky sm:top-0 sm:bg-surface/95 sm:backdrop-blur">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2">
-            <Wordmark />
-            <div className="order-last flex w-full min-w-0 items-center gap-2 sm:order-none sm:w-auto sm:border-l sm:border-slate-200 sm:pl-4">
-              <Building2 aria-hidden="true" className="size-4 shrink-0 text-muted" />
+        <header className="sticky top-0 z-30 border-b border-line bg-page/85 backdrop-blur">
+          <div className="mx-auto flex max-w-7xl items-center gap-x-3 px-4 py-1.5">
+            <Wordmark compact />
+            <div className="flex min-w-0 flex-1 items-center gap-1 sm:flex-none sm:gap-2 sm:border-l sm:border-line sm:pl-4">
+              <Building2
+                aria-hidden="true"
+                className="hidden size-4 shrink-0 text-muted sm:block"
+              />
               <span className="truncate font-medium">{org.organizationName}</span>
-              <Link to="/orgs" className={cn(headerLink, 'shrink-0')}>
-                Switch organisation
+              <Link to="/orgs" className={cn(headerLink, 'min-w-11 shrink-0 justify-center')}>
+                <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 sm:hidden" />
+                <span className="sr-only sm:not-sr-only">Switch organisation</span>
               </Link>
             </div>
-            <div className="ml-auto flex items-center gap-1">
-              <span className="max-w-32 truncate px-2 text-sm text-muted sm:max-w-56">
-                Signed in as <span className="font-medium text-slate-900">{data.user.name}</span>
+            <div className="ml-auto flex items-center">
+              <span className="hidden max-w-56 truncate px-2 text-sm text-muted md:inline">
+                Signed in as <span className="font-medium text-fg">{data.user.name}</span>
               </span>
-              <Link to="/account" className={headerLink}>
-                <UserRound aria-hidden="true" className="size-4 shrink-0" />
-                Account
+              <Link to="/account" className={cn(headerLink, 'min-w-11 justify-center')}>
+                <UserRound aria-hidden="true" className="size-5 shrink-0 sm:size-4" />
+                <span className="sr-only sm:not-sr-only">Account</span>
               </Link>
-              <Button variant="ghost" className="px-2" onClick={() => void logOut()}>
-                <LogOut aria-hidden="true" />
-                Log out
+              <Button variant="ghost" className="min-w-11 px-3" onClick={() => void logOut()}>
+                <LogOut aria-hidden="true" className="size-5 sm:size-4" />
+                <span className="sr-only sm:not-sr-only">Log out</span>
               </Button>
             </div>
           </div>
@@ -218,13 +239,14 @@ export function OrgLayout() {
             onWheel={touchNav}
             onKeyDown={touchNav}
             aria-label="Main"
-            className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-surface px-4 py-2 lg:sticky lg:top-16 lg:w-56 lg:shrink-0 lg:flex-col lg:self-start lg:overflow-visible lg:border-0 lg:bg-transparent lg:px-0 lg:py-4"
+            className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-line bg-surface/90 px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] backdrop-blur lg:sticky lg:inset-x-auto lg:top-16 lg:bottom-auto lg:z-auto lg:w-56 lg:shrink-0 lg:flex-col lg:self-start lg:overflow-visible lg:border-0 lg:bg-transparent lg:px-0 lg:py-4 lg:backdrop-blur-none"
           >
             <NavGroup id="nav-my-work" label="My work" items={myWork} />
             {manager && <NavGroup id="nav-team" label="Team" items={team} />}
             {org.accessLevel === 'ADMIN' && <NavGroup id="nav-admin" label="Admin" items={admin} />}
           </nav>
-          <main className="min-w-0 flex-1 px-4 py-6 lg:px-0 lg:py-8">
+          {/* Bottom padding keeps the last card clear of the phone tab bar. */}
+          <main className="min-w-0 flex-1 px-4 pt-6 pb-28 lg:px-0 lg:py-8">
             <Outlet />
           </main>
         </div>

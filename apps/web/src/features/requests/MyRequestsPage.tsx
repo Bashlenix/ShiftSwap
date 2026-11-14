@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Inbox } from 'lucide-react';
+import { Inbox, ShieldCheck } from 'lucide-react';
 import type { OfferSummaryDto, TradeDto } from '@shiftswap/shared';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -30,7 +30,7 @@ import {
 } from '../trades/useTrades';
 import { giveAwayView, takeView, type RequestView } from './request-copy';
 
-const LINK = 'font-medium text-brand-strong underline underline-offset-2';
+const LINK = 'font-medium text-accent underline underline-offset-2';
 const TAP_LINK = `inline-flex min-h-11 items-center ${LINK}`;
 
 /** One request of any kind, already sorted into a section. */
@@ -48,9 +48,9 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <li className="flex flex-col gap-3 rounded-card border border-slate-200 bg-surface p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{title}</h3>
+    <li className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <h3 className="text-base font-semibold">{title}</h3>
         {badge}
       </div>
       {children}
@@ -67,9 +67,14 @@ function Standing({
   responsibility: string | null;
 }) {
   return (
-    <div className="flex flex-col gap-1 text-sm">
-      <p className="text-slate-700">{sentence}</p>
-      {responsibility && <p className="font-medium">{responsibility}</p>}
+    <div className="flex flex-col gap-1.5 text-sm">
+      <p className="text-fg-soft">{sentence}</p>
+      {responsibility && (
+        <p className="flex items-start gap-2 font-medium">
+          <ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
+          <span>{responsibility}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -83,9 +88,11 @@ function ShiftLine({
 }) {
   const org = useOrg();
   return (
-    <div>
-      <dt className="text-muted">{label}</dt>
-      <dd>{formatShiftTime(shift.startAt, shift.endAt, org.timezone)}</dd>
+    <div className="rounded-2xl border border-line bg-well px-4 py-3">
+      <dt className="text-xs font-semibold tracking-wider text-muted uppercase">{label}</dt>
+      <dd className="mt-1 font-semibold tabular-nums">
+        {formatShiftTime(shift.startAt, shift.endAt, org.timezone)}
+      </dd>
       <dd className="text-muted">{shift.location ?? 'No location'}</dd>
     </div>
   );
@@ -173,8 +180,17 @@ function Section({ id, title, children }: { id: string; title: string; children:
   if (children.length === 0) return null;
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3">
-      <h2 id={id} className="text-lg font-semibold tracking-tight">
+      <h2
+        id={id}
+        className="flex items-center gap-2 text-sm font-semibold tracking-wider text-muted uppercase"
+      >
         {title}
+        <span
+          aria-hidden="true"
+          className="rounded-full bg-raised px-2 py-0.5 text-xs tracking-normal text-fg-soft"
+        >
+          {children.length}
+        </span>
       </h2>
       <ul className="flex flex-col gap-3">{children}</ul>
     </section>
@@ -251,7 +267,7 @@ export function MyRequestsPage() {
             view.active && (
               <Button
                 variant="outline"
-                className="self-start"
+                className="w-full sm:w-auto sm:self-start"
                 disabled={busy}
                 aria-label={`Withdraw give-away of ${when}`}
                 onClick={() =>
@@ -287,7 +303,7 @@ export function MyRequestsPage() {
           view.active && (
             <Button
               variant="outline"
-              className="self-start"
+              className="w-full sm:w-auto sm:self-start"
               disabled={busy}
               aria-label={`Withdraw request for ${when}`}
               onClick={() =>
@@ -305,7 +321,7 @@ export function MyRequestsPage() {
   const loaded = trades.data !== undefined && offers.data !== undefined;
   const empty = loaded && needsAnswer.length + inProgress.length + finished.length === 0;
   return (
-    <div className="flex flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
       <PageHeader
         id="my-requests-heading"
         title="My requests"

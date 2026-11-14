@@ -109,7 +109,7 @@ export function LoginPage() {
           </form>
           <p className="mt-4 text-sm">
             <Link
-              className="font-medium text-brand-strong underline"
+              className="font-medium text-accent underline"
               to={withNext('/signup', rawNext ? next : null)}
             >
               Create an account

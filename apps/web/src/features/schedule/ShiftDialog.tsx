@@ -245,7 +245,7 @@ function ShiftForm({
       </DialogDescription>
       {done !== null ? (
         <div className="mt-4 flex flex-col gap-4">
-          <p role="status" className="text-sm text-slate-900">
+          <p role="status" className="text-sm text-fg">
             {done}
           </p>
           <div className="flex justify-end">
@@ -317,7 +317,7 @@ function ShiftForm({
               />
             </div>
           </div>
-          <p id="shift-end-hint" className="min-h-5 text-sm text-slate-700">
+          <p id="shift-end-hint" className="min-h-5 text-sm text-fg-soft">
             {endsNextDay ? 'Ends next day' : ''}
           </p>
           <fieldset className="flex flex-col gap-1">

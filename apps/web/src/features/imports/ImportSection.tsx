@@ -36,7 +36,7 @@ const COPY = {
 } as const;
 
 const linkClass =
-  'inline-flex min-h-11 items-center text-sm font-medium text-brand-strong underline underline-offset-4';
+  'inline-flex min-h-11 items-center text-sm font-medium text-accent underline underline-offset-4';
 
 type Outcome =
   | { kind: 'checked'; text: string; counts: ImportCounts; clean: boolean }
@@ -153,7 +153,7 @@ export function ImportSection({ entity }: { entity: Entity }) {
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4">
-      <h2 id={headingId} className="text-lg font-semibold text-slate-900">
+      <h2 id={headingId} className="text-lg font-semibold text-fg">
         {copy.title}
       </h2>
       <div className="flex max-w-md flex-col gap-2">
@@ -183,7 +183,7 @@ export function ImportSection({ entity }: { entity: Entity }) {
           Import
         </Button>
       </div>
-      <div role="status" className="text-sm text-slate-900">
+      <div role="status" className="text-sm text-fg">
         {outcome?.kind === 'checked' &&
           `${counts!.create} to create · ${counts!.update} to update · ${counts!.unchanged} unchanged`}
         {outcome?.kind === 'imported' &&
@@ -214,7 +214,7 @@ export function ImportSection({ entity }: { entity: Entity }) {
         )}
         {warnings.length > 0 && (
           <div>
-            <h3 id={`${headingId}-warnings`} className="text-sm font-semibold text-slate-900">
+            <h3 id={`${headingId}-warnings`} className="text-sm font-semibold text-fg">
               Check these rows
             </h3>
             <ul aria-labelledby={`${headingId}-warnings`} className="mt-1 list-disc pl-5 text-sm">

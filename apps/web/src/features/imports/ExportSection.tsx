@@ -60,7 +60,7 @@ export function ExportSection() {
 
   return (
     <section aria-labelledby="export-shifts" className="flex flex-col gap-4">
-      <h2 id="export-shifts" className="text-lg font-semibold text-slate-900">
+      <h2 id="export-shifts" className="text-lg font-semibold text-fg">
         Export shifts
       </h2>
       <div className="flex flex-wrap items-end gap-4">

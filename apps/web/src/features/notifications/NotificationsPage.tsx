@@ -135,15 +135,15 @@ export function NotificationsPage() {
                 // Focus lands here after "Mark as read" removes its button (never on body).
                 tabIndex={-1}
                 className={cn(
-                  'outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-card border p-4 shadow-soft',
+                  'outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-card border p-4 shadow-soft',
                   unread
-                    ? 'border-indigo-200 border-l-4 border-l-brand bg-indigo-50'
-                    : 'border-slate-200 bg-surface',
+                    ? 'border-accent-line border-l-4 border-l-accent bg-accent-soft'
+                    : 'border-line bg-surface',
                 )}
               >
                 <p className={unread ? 'font-semibold' : ''}>
                   {unread && (
-                    <span className="mr-2 rounded-full bg-brand px-2 py-0.5 text-xs font-medium text-white">
+                    <span className="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-on-brand">
                       New
                     </span>
                   )}
@@ -152,7 +152,7 @@ export function NotificationsPage() {
                 <p className="mt-1 flex flex-wrap gap-x-3 text-sm text-muted">
                   <span>{formatDateTime(n.createdAt, org.timezone)}</span>
                   {link && (
-                    <Link to={link.to} className="font-medium text-brand-strong underline">
+                    <Link to={link.to} className="font-medium text-accent underline">
                       {link.label}
                     </Link>
                   )}

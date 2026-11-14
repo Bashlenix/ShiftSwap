@@ -1,49 +1,93 @@
 @import 'tailwindcss';
 
 /*
- * Design tokens. Values are copied from the Tailwind palette so they stay
- * literal (no var() chains) and every pairing below is checked for WCAG AA:
- * brand/white 8.1:1, brand-strong/white 10.1:1, muted/white 7.6:1,
- * muted/page 7.2:1, danger/white 6.4:1, success/white 5.4:1,
- * control (form borders)/white 4.8:1, control/page 4.5:1.
+ * Design tokens: one dark theme. Near-black page, slightly lifted cards, hairline borders,
+ * white pill buttons, one soft accent for links and focus. Every text/background pairing
+ * below meets WCAG AA (4.5:1) on both `page` and `surface`:
+ * fg 17:1, fg-soft 12:1, muted 7:1, accent 9:1, success 11:1, warning 10:1, danger 9:1,
+ * on-brand/brand 18:1. `control` (form and outline-button borders) is 3.4:1 (WCAG 1.4.11).
  */
 @theme {
-  --color-brand: oklch(45.7% 0.24 277.023); /* indigo-700 */
-  --color-brand-strong: oklch(39.8% 0.195 277.366); /* indigo-800 */
-  --color-surface: #ffffff;
-  --color-page: oklch(98.4% 0.003 247.858); /* slate-50 */
-  --color-muted: oklch(44.6% 0.043 257.281); /* slate-600 */
-  --color-control: oklch(55.4% 0.046 257.417); /* slate-500: form control borders */
-  --color-danger: oklch(50.5% 0.213 27.518); /* red-700 */
-  --color-success: oklch(50.8% 0.118 165.612); /* emerald-700 */
+  --color-page: #0c0c0d;
+  --color-surface: #171718;
+  --color-well: #101011; /* inset areas inside a card */
+  --color-raised: #242426; /* hover and quiet fills */
+  --color-line: #2c2c2f; /* hairline borders */
+  --color-control: #6f6f78;
 
-  --radius-card: 0.75rem;
-  --shadow-soft: 0 1px 2px 0 rgb(15 23 42 / 0.05), 0 4px 16px -4px rgb(15 23 42 / 0.08);
+  --color-fg: #f6f6f7;
+  --color-fg-soft: #d4d4d8;
+  --color-muted: #a1a1aa;
+
+  --color-brand: #fafafa; /* primary buttons: white pill */
+  --color-on-brand: #0c0c0d;
+  --color-accent: #a5b4fc; /* links, focus ring, current page */
+  --color-accent-soft: #a5b4fc1f;
+  --color-accent-line: #a5b4fc4d;
+
+  --color-success: #6ee7a0;
+  --color-success-soft: #22c55e24;
+  --color-success-line: #22c55e4d;
+  --color-warning: #fbbf6b;
+  --color-warning-soft: #f59e0b24;
+  --color-warning-line: #f59e0b4d;
+  --color-danger: #fca5a5;
+  --color-danger-soft: #ef444424;
+  --color-danger-line: #ef44444d;
+
+  --radius-card: 1.25rem;
+  --shadow-soft: 0 1px 0 0 rgb(255 255 255 / 0.03) inset;
 
   --font-sans:
     system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif,
     'Apple Color Emoji', 'Segoe UI Emoji';
+
+  --animate-sheet-up: sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-fade-in: fade-in 0.18s ease-out;
+
+  @keyframes sheet-up {
+    from {
+      transform: translateY(1rem);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
 }
 
 @layer base {
   /* Keep focused elements clear of the sticky top bar (WCAG 2.4.11). */
   html {
     scroll-padding-top: 5rem;
+    /* …and of the fixed bottom tab bar on phones. Harmless on desktop, where there is none. */
+    scroll-padding-bottom: 6rem;
+    /* Native controls (date pickers, selects, scrollbars) follow the dark theme. */
+    color-scheme: dark;
   }
 
   body {
-    @apply bg-page font-sans text-slate-900 antialiased;
+    @apply bg-page font-sans text-fg antialiased;
   }
 
   /* A visible focus ring on everything focusable; components may refine it. */
   :focus-visible {
-    outline: 2px solid var(--color-brand);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 
   input[type='checkbox'],
   input[type='radio'] {
-    accent-color: var(--color-brand);
+    accent-color: var(--color-accent);
   }
 
   @media (prefers-reduced-motion: reduce) {

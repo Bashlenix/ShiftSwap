@@ -34,10 +34,10 @@ test('Mia proposes to exchange her overnight shift with Lukas (375 px wide)', as
   // One entry point, then the choice between an exchange and a give-away.
   await card.getByRole('button', { name: /^Change this shift/ }).click();
   const choice = page.getByRole('dialog', { name: 'Change this shift' });
-  await expect(choice.getByRole('button', { name: 'Give this shift away' })).toBeVisible();
-  await expectTouchTarget(choice.getByRole('button', { name: 'Exchange this shift' }));
+  await expect(choice.getByRole('button', { name: 'Give away', exact: true })).toBeVisible();
+  await expectTouchTarget(choice.getByRole('button', { name: 'Exchange', exact: true }));
   await expectNoSeriousAxeViolations(page);
-  await choice.getByRole('button', { name: 'Exchange this shift' }).click();
+  await choice.getByRole('button', { name: 'Exchange', exact: true }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Exchange this shift' });
   const choose = dialog.getByRole('button', {
@@ -70,7 +70,7 @@ test('Mia proposes to exchange her overnight shift with Lukas (375 px wide)', as
   await expect(card.getByRole('button', { name: /^Change this shift/ })).toHaveCount(0);
 
   // My requests shows who acts next and that the shift is still hers.
-  await openPage(page, 'My requests', 'My requests');
+  await openPage(page, 'Requests', 'My requests');
   const request = page
     .getByRole('region', { name: 'In progress' })
     .getByRole('listitem')
@@ -101,7 +101,7 @@ test('Lukas is notified and accepts in My requests (375 px wide)', async ({ page
     page.getByRole('heading', { level: 1, name: 'Exchange with Mia Hoffmann' }),
   ).toBeVisible();
 
-  await openPage(page, 'My requests', 'My requests');
+  await openPage(page, 'Requests', 'My requests');
   const waiting = page.getByRole('region', { name: 'Needs your answer' });
   const acceptName = { name: 'Accept exchange with Mia Hoffmann' };
   const accept = waiting.getByRole('button', acceptName);
@@ -155,7 +155,7 @@ test("Mia now works Lukas's former shift", async ({ page }) => {
   const shifts = myShifts(page);
   await expect(shifts.getByRole('heading', { name: new RegExp(LUKAS_GIVES) })).toHaveCount(1);
   await expect(shifts.getByRole('heading', { name: new RegExp(MIA_GIVES) })).toHaveCount(0);
-  await openPage(page, 'My requests', 'My requests');
+  await openPage(page, 'Requests', 'My requests');
   const done = page
     .getByRole('region', { name: 'Finished' })
     .getByRole('listitem')

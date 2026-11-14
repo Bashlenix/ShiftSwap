@@ -14,8 +14,8 @@ test('main screens (before any change) have no serious or critical axe violation
   await logInToLindenhof(page, 'tom@shiftswap.test');
   for (const [nav, heading] of [
     ['My shifts', 'My shifts'],
-    ['Find extra shifts', 'Find extra shifts'],
-    ['My requests', 'My requests'],
+    ['Extra shifts', 'Find extra shifts'],
+    ['Requests', 'My requests'],
     ['Schedule', 'Schedule'],
     ['Offer review', 'Review'],
   ]) {
@@ -78,7 +78,7 @@ test('Lukas now has the shift Tom approved', async ({ page }) => {
       .getByRole('heading', { name: new RegExp(GIVE_AWAY_TIME) }),
   ).toBeVisible();
   // His request is finished, and says the shift is his now.
-  await openPage(page, 'My requests', 'My requests');
+  await openPage(page, 'Requests', 'My requests');
   const request = page
     .getByRole('region', { name: 'Finished' })
     .getByRole('listitem')
@@ -90,7 +90,7 @@ test('Lukas now has the shift Tom approved', async ({ page }) => {
 
 test('Anna sees her approved give-away as no longer hers', async ({ page }) => {
   await logInToLindenhof(page, 'anna@shiftswap.test');
-  await openPage(page, 'My requests', 'My requests');
+  await openPage(page, 'Requests', 'My requests');
   const request = page
     .getByRole('region', { name: 'Finished' })
     .getByRole('listitem')
@@ -103,7 +103,7 @@ test('Anna sees her approved give-away as no longer hers', async ({ page }) => {
 
 test('Lukas is not offered the Barista open shift', async ({ page }) => {
   await logInToLindenhof(page, 'lukas@shiftswap.test');
-  await openPage(page, 'Find extra shifts', 'Find extra shifts');
+  await openPage(page, 'Extra shifts', 'Find extra shifts');
   // Wait for the list to render (list or empty state) before asserting absence.
   await expect(
     page
@@ -116,7 +116,7 @@ test('Lukas is not offered the Barista open shift', async ({ page }) => {
 
 test('Anna claims the open Barista shift', async ({ page }) => {
   await logInToLindenhof(page, 'anna@shiftswap.test');
-  await openPage(page, 'Find extra shifts', 'Find extra shifts');
+  await openPage(page, 'Extra shifts', 'Find extra shifts');
   const card = page
     .getByRole('list', { name: 'Extra shifts you can take' })
     .getByRole('listitem')

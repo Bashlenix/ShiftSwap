@@ -1,10 +1,11 @@
 import type { OfferSummaryDto, TradeReviewDto } from '@shiftswap/shared';
-import { ArrowLeftRight, CalendarClock } from 'lucide-react';
+import { CalendarClock } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Feedback } from '../../components/Feedback';
 import { Button } from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
+import { cn } from '../../lib/utils';
 import { ruleLabels } from '../../lib/error-messages';
 import { formatDateTime, formatShiftTime } from '../../lib/format';
 import { useOrg } from '../org/useOrg';
@@ -61,7 +62,12 @@ export function TradeReviewSection() {
   ) => {
     if (trades.isPending) return <p>Loading…</p>;
     if (trades.isError) return <p className="text-sm text-muted">Not available right now.</p>;
-    if (list.length === 0) return <EmptyState icon={ArrowLeftRight} title={empty} />;
+    if (list.length === 0)
+      return (
+        <p className="rounded-card border border-dashed border-line px-4 py-4 text-sm text-muted">
+          {empty}
+        </p>
+      );
     return <ul className="flex flex-col gap-3">{list.map(render)}</ul>;
   };
 
@@ -72,6 +78,25 @@ export function TradeReviewSection() {
         <p role="alert" className="text-sm text-danger">
           Could not load exchanges. Please try again.
         </p>
+      )}
+      {trades.data && (
+        <dl className="grid grid-cols-3 gap-3">
+          {(
+            [
+              ['Ready to approve', ready.length, 'text-success'],
+              ['Blocked', blocked.length, 'text-warning'],
+              ['Waiting for employees', waiting.length, 'text-fg'],
+            ] as const
+          ).map(([label, count, tone]) => (
+            <div
+              key={label}
+              className="flex flex-col-reverse gap-1 rounded-card border border-line bg-surface p-4"
+            >
+              <dt className="text-xs text-muted sm:text-sm">{label}</dt>
+              <dd className={cn('text-3xl font-semibold tabular-nums', tone)}>{count}</dd>
+            </div>
+          ))}
+        </dl>
       )}
       <Group id="inbox-ready" title="Ready to approve">
         {tradeGroup(ready, 'No exchanges are waiting for your approval.', (t) => (
@@ -103,7 +128,7 @@ export function TradeReviewSection() {
       <Group id="inbox-waiting" title="Waiting for employees">
         {tradeGroup(waiting, 'No exchanges are waiting for an employee.', (t) => (
           <TradeCard key={t.id} trade={t}>
-            <p className="text-sm text-slate-700">
+            <p className="text-sm text-fg-soft">
               Waiting for {t.counterpartyName} to accept or decline. Nothing for you to do yet.
             </p>
           </TradeCard>
@@ -114,7 +139,7 @@ export function TradeReviewSection() {
           <ul className="flex flex-col gap-3">
             {expired.map((t) => (
               <TradeCard key={t.id} trade={t}>
-                <p className="text-sm text-slate-700">
+                <p className="text-sm text-fg-soft">
                   This request has expired and will be closed automatically. Nothing was swapped; no
                   action needed.
                 </p>
@@ -147,7 +172,7 @@ function TradeCard({ trade: t, children }: { trade: TradeReviewDto; children: Re
   const party =
     org.membershipId === t.initiatorMembershipId || org.membershipId === t.counterpartyMembershipId;
   return (
-    <li className="flex min-w-0 flex-col gap-3 rounded-card border border-slate-200 bg-surface p-4 shadow-soft">
+    <li className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-surface p-4 shadow-soft">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium break-words">Exchange between {partiesLabel(t)}</span>
         <TradeStatusBadge status={t.status} />
@@ -168,7 +193,7 @@ function TradeCard({ trade: t, children }: { trade: TradeReviewDto; children: Re
           <dd className="text-muted">{t.counterpartyShift.location ?? 'No location'}</dd>
         </div>
       </dl>
-      <p className="text-sm text-slate-700">
+      <p className="text-sm text-fg-soft">
         {t.initiatorName} asked on {formatDateTime(t.initiatorConsentedAt, tz)}.{' '}
         {t.counterpartyConsentedAt
           ? `${t.counterpartyName} agreed on ${formatDateTime(t.counterpartyConsentedAt, tz)}. `
@@ -176,7 +201,7 @@ function TradeCard({ trade: t, children }: { trade: TradeReviewDto; children: Re
         Expires {formatDateTime(t.expiresAt, tz)}.
       </p>
       {party && (
-        <p className="text-sm text-slate-700">
+        <p className="text-sm text-fg-soft">
           You are part of this exchange, so another manager may need to approve it.
         </p>
       )}
@@ -204,7 +229,7 @@ function BlockedReasons({ trade: t }: { trade: TradeReviewDto }) {
           ))}
         </ul>
       )}
-      <p className="text-slate-700">
+      <p className="text-fg-soft">
         Next step: reject it. Both people are told, and each keeps their own shift.
       </p>
     </div>
@@ -259,7 +284,7 @@ function UncoveredList({
         return (
           <li
             key={o.id}
-            className="flex min-w-0 flex-col gap-2 rounded-card border border-slate-200 bg-surface p-4 shadow-soft"
+            className="flex min-w-0 flex-col gap-2 rounded-card border border-line bg-surface p-4 shadow-soft"
           >
             <span className="font-medium">{time}</span>
             <span className="text-sm text-muted">{o.shift.location ?? 'No location'}</span>
@@ -274,7 +299,7 @@ function UncoveredList({
             <Link
               to={`/orgs/${org.organizationId}/review/${o.id}`}
               aria-label={`Open offer for ${time}`}
-              className="inline-flex min-h-11 items-center self-start font-medium text-brand-strong underline underline-offset-2"
+              className="inline-flex min-h-11 items-center self-start font-medium text-accent underline underline-offset-2"
             >
               Open offer
             </Link>

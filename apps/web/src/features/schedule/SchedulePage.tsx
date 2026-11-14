@@ -23,7 +23,7 @@ import { dayKey, isWeekParam, localParts, shiftWeek, weekParam, weekRange } from
 
 const UNASSIGNED = 'unassigned';
 const weekLink =
-  'inline-flex h-11 items-center gap-1 rounded-lg border border-control bg-surface px-3 text-sm font-medium text-slate-900 hover:bg-slate-100';
+  'inline-flex h-11 items-center gap-1 rounded-full border border-control px-4 text-sm font-medium text-fg hover:bg-raised';
 
 export function SchedulePage() {
   const org = useOrg();
@@ -209,7 +209,7 @@ function ScheduleGrid() {
                       className={cn(
                         'p-1.5 align-top',
                         dropCell === cell &&
-                          'bg-indigo-50 outline-2 -outline-offset-2 outline-brand',
+                          'bg-accent-soft outline-2 -outline-offset-2 outline-accent',
                       )}
                       onDoubleClick={(e) => {
                         // A double-click on a shift opens that shift (its own click); not a new one.
@@ -254,7 +254,7 @@ function ScheduleGrid() {
                               onDragEnd={endDrag}
                               onClick={() => openDialog(s)}
                               className={cn(
-                                'w-full rounded-lg border border-control bg-surface p-1.5 text-left text-xs hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                                'w-full rounded-lg border border-control bg-surface p-1.5 text-left text-xs hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
                                 !s.openOfferId && 'cursor-grab active:cursor-grabbing',
                                 dragging?.id === s.id && 'opacity-50',
                               )}
@@ -262,7 +262,7 @@ function ScheduleGrid() {
                               {`${t0}–${t1}`}
                               {skillText && ` · ${skillText}`}
                               {s.openOfferId && (
-                                <span className="mt-1 block w-fit rounded-full border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-medium text-brand-strong">
+                                <span className="mt-1 block w-fit rounded-full border border-accent-line bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
                                   {s.assignedMembershipId ? 'Offered' : 'Open shift'}
                                 </span>
                               )}

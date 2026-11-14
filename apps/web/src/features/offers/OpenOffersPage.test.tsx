@@ -113,7 +113,7 @@ describe('OpenOffersPage', () => {
   it('loads scope=eligible, shows skills and the policy note, and has no detail links', async () => {
     setup([offer('o1')]);
     renderWithOrg(<OpenOffersPage />);
-    expect(await screen.findByText('Terrace · Barista')).toBeVisible();
+    expect(await screen.findByText('Barista · 5 hours · Terrace')).toBeVisible();
     expect(apiFetch).toHaveBeenCalledWith('/api/v1/orgs/org-1/offers?scope=eligible');
     expect(screen.getByText(/company policy, not legal compliance/)).toBeVisible();
     expect(screen.queryAllByRole('link')).toHaveLength(0);

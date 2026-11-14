@@ -1,6 +1,6 @@
 /**
  * Shared look for native form controls (input, select, textarea).
- * The border uses the `control` token (slate-500, 4.8:1 on white) to meet WCAG 1.4.11.
+ * The border uses the `control` token (3.4:1 on the card surface) to meet WCAG 1.4.11.
  */
 export const controlClass =
-  'w-full rounded-lg border border-control bg-surface px-3 text-sm text-slate-900 shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand aria-[invalid=true]:border-danger disabled:bg-slate-100';
+  'w-full rounded-xl border border-control bg-well px-3.5 text-sm text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-[invalid=true]:border-danger disabled:bg-raised';
