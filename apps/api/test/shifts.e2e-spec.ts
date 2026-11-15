@@ -457,4 +457,154 @@ describe('shifts API', () => {
     }
     expect(JSON.stringify(rows.map((r) => [r.before, r.after]))).not.toMatch(/@shiftswap\.test/);
   });
+
+  describe('PUT /shifts/:shiftId/exchange-interest', () => {
+    const interest = (cookie: string | undefined, id: string, b: unknown = { open: true }) =>
+      api(app, cookie)
+        .put(url(`/${id}/exchange-interest`))
+        .send(b as object);
+    const mine = async (cookie: string | undefined) => {
+      const res = await api(app, cookie).get(
+        url(`?mine=true&from=${iso('2027-06-01T00:00:00Z')}&to=${iso('2027-06-20T00:00:00Z')}`),
+      );
+      return res.body as { id: string; openToExchange: boolean; version: number }[];
+    };
+    const slot = (day: number) => ({
+      startAt: iso(`2027-06-${String(day).padStart(2, '0')}T08:00:00Z`),
+      endAt: iso(`2027-06-${String(day).padStart(2, '0')}T12:00:00Z`),
+    });
+
+    it('owner opts a shift in and out; version is unchanged; one audit row per change; GET ?mine=true shows openToExchange', async () => {
+      const made = await create({ ...slot(1), assignedMembershipId: anna.membershipId });
+      const id = made.body.shift.id as string;
+      expect(made.body.shift.openToExchange).toBe(false);
+
+      const on = await interest(anna.cookie, id, { open: true });
+      expect(on.status).toBe(200);
+      expect(on.body).toMatchObject({ id, openToExchange: true, version: 1 });
+      expect(await mine(anna.cookie)).toEqual([
+        expect.objectContaining({ id, openToExchange: true, version: 1 }),
+      ]);
+
+      const again = await interest(anna.cookie, id, { open: true });
+      expect(again.status).toBe(200);
+      expect(again.body.openToExchange).toBe(true);
+
+      const off = await interest(anna.cookie, id, { open: false });
+      expect(off.status).toBe(200);
+      expect(off.body).toMatchObject({ openToExchange: false, version: 1 });
+      expect((await mine(anna.cookie))[0]).toMatchObject({ openToExchange: false, version: 1 });
+
+      const row = await ctx.prisma.shift.findUniqueOrThrow({ where: { id } });
+      expect(row).toMatchObject({ version: 1, exchangeOpenByMembershipId: null });
+      const audits = await ctx.prisma.auditLog.findMany({
+        where: { organizationId: orgId, entityId: id, action: { not: 'shift.created' } },
+        orderBy: { id: 'asc' },
+      });
+      expect(audits).toHaveLength(2);
+      expect(audits.map((a) => [a.action, a.entityType, a.actorMembershipId])).toEqual([
+        ['shift.exchange_interest_set', 'shift', anna.membershipId],
+        ['shift.exchange_interest_set', 'shift', anna.membershipId],
+      ]);
+      expect(audits.map((a) => [a.before, a.after])).toEqual([
+        [{ openToExchange: false }, { openToExchange: true }],
+        [{ openToExchange: true }, { openToExchange: false }],
+      ]);
+    });
+
+    it('403 for a colleague’s shift, 404 for another org’s / deleted / malformed id, 400 for a bad body, 401 without a session', async () => {
+      const made = await create({ ...slot(3), assignedMembershipId: anna.membershipId });
+      const id = made.body.shift.id as string;
+
+      expect((await interest(ben.cookie, id)).status).toBe(403);
+      expect((await interest(manager.cookie, id)).status).toBe(403);
+      expect(
+        (await ctx.prisma.shift.findUniqueOrThrow({ where: { id } })).exchangeOpenByMembershipId,
+      ).toBeNull();
+
+      const foreign = await ctx.prisma.shift.create({
+        data: {
+          organizationId: otherOrgId,
+          startAt: new Date(slot(4).startAt),
+          endAt: new Date(slot(4).endAt),
+        },
+      });
+      expect((await interest(anna.cookie, foreign.id)).status).toBe(404);
+
+      const gone = await create({ ...slot(5), assignedMembershipId: anna.membershipId });
+      const del = await api(app, manager.cookie).delete(
+        url(`/${gone.body.shift.id}?version=${gone.body.shift.version}`),
+      );
+      expect(del.status).toBe(204);
+      expect((await interest(anna.cookie, gone.body.shift.id)).status).toBe(404);
+
+      expect((await interest(anna.cookie, 'not-a-uuid')).status).toBe(404);
+      expect((await interest(anna.cookie, id, { open: 'yes' })).status).toBe(400);
+      expect((await interest(anna.cookie, id, {})).status).toBe(400);
+      expect((await interest(undefined, id)).status).toBe(401);
+      const audits = await ctx.prisma.auditLog.count({
+        where: { organizationId: orgId, action: 'shift.exchange_interest_set', entityId: id },
+      });
+      expect(audits).toBe(0);
+    });
+
+    it('403 for an unassigned shift, marker untouched', async () => {
+      const made = await create({ ...slot(9) });
+      expect(made.status).toBe(201);
+      const id = made.body.shift.id as string;
+      expect(made.body.shift.assignedMembershipId).toBeNull();
+
+      expect((await interest(anna.cookie, id)).status).toBe(403);
+      expect(
+        (await ctx.prisma.shift.findUniqueOrThrow({ where: { id } })).exchangeOpenByMembershipId,
+      ).toBeNull();
+    });
+
+    it('opt-in stops counting when a manager reassigns the shift, and does not return for the new owner', async () => {
+      const made = await create({ ...slot(7), assignedMembershipId: anna.membershipId });
+      const id = made.body.shift.id as string;
+      expect((await interest(anna.cookie, id, { open: true })).body.openToExchange).toBe(true);
+      const version = (await ctx.prisma.shift.findUniqueOrThrow({ where: { id } })).version;
+
+      const patched = await api(app, manager.cookie)
+        .patch(url(`/${id}`))
+        .send({ version, assignedMembershipId: ben.membershipId });
+      expect(patched.status).toBe(200);
+      expect(patched.body.shift.openToExchange).toBe(false);
+      expect((await mine(ben.cookie)).find((s) => s.id === id)?.openToExchange).toBe(false);
+
+      // No cleanup write: the column still names anna, but only counts while she is the assignee.
+      const row = await ctx.prisma.shift.findUniqueOrThrow({ where: { id } });
+      expect(row.exchangeOpenByMembershipId).toBe(anna.membershipId);
+    });
+
+    it('offer lists show the opt-in only to the owner and managers, never to a colleague', async () => {
+      const made = await create({ ...slot(11), assignedMembershipId: anna.membershipId });
+      const id = made.body.shift.id as string;
+      expect((await interest(anna.cookie, id, { open: true })).body.openToExchange).toBe(true);
+      const offer = await api(app, anna.cookie)
+        .post(`/api/v1/orgs/${orgId}/offers`)
+        .send({ shiftId: id, kind: 'GIVE_AWAY' });
+      expect(offer.status).toBe(201);
+      expect(offer.body.shift.openToExchange).toBe(true);
+
+      const shiftIn = async (cookie: string | undefined, scope: string) => {
+        const res = await api(app, cookie).get(`/api/v1/orgs/${orgId}/offers?scope=${scope}`);
+        expect(res.status).toBe(200);
+        const found = (res.body as { shift: { id: string; openToExchange: boolean } }[]).find(
+          (o) => o.shift.id === id,
+        );
+        expect(found).toBeDefined();
+        return found!.shift.openToExchange;
+      };
+      expect(await shiftIn(ben.cookie, 'eligible')).toBe(false);
+      expect(await shiftIn(anna.cookie, 'mine')).toBe(true);
+      expect(await shiftIn(manager.cookie, 'review')).toBe(true);
+
+      const detail = (cookie: string | undefined) =>
+        api(app, cookie).get(`/api/v1/orgs/${orgId}/offers/${offer.body.id}`);
+      expect((await detail(anna.cookie)).body.shift.openToExchange).toBe(true);
+      expect((await detail(manager.cookie)).body.shift.openToExchange).toBe(true);
+    });
+  });
 });

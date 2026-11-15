@@ -47,6 +47,8 @@ export const option = (extra: Partial<TradeOptionDto> = {}): TradeOptionDto => (
   shift: tradeShift('s9', 96, { location: 'Terrace' }),
   ownerMembershipId: 'mem-2',
   ownerName: 'Ben',
-  reasons: { hoursDeltaMin: 60, myPreference: 'PREFERRED', sameDay: false },
+  matchType: 'POTENTIAL',
+  reasons: ['PREFERRED_TIME', 'SCHEDULES_COMPATIBLE'],
+  durationDeltaMin: 60,
   ...extra,
 });

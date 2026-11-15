@@ -38,6 +38,7 @@ const stored: ShiftDto = {
   notes: null,
   version: 3,
   openOfferId: null,
+  openToExchange: false,
 };
 
 function open(shift: ShiftDto | null = null) {

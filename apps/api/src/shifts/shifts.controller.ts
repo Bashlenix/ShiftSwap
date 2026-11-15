@@ -7,14 +7,17 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import {
   createShiftSchema,
+  exchangeInterestSchema,
   rangeQuerySchema,
   updateShiftSchema,
   type CreateShiftInput,
+  type ExchangeInterestInput,
   type ShiftDto,
   type ShiftWriteResponse,
   type UpdateShiftInput,
@@ -93,6 +96,15 @@ export class ShiftsController {
     @Body(ZodBody(updateShiftSchema)) body: UpdateShiftInput,
   ): Promise<ShiftWriteResponse> {
     return this.shifts.update(org, shiftId(id), body);
+  }
+
+  @Put(':shiftId/exchange-interest')
+  setExchangeInterest(
+    @Org() org: OrgContext,
+    @Param('shiftId') id: string,
+    @Body(ZodBody(exchangeInterestSchema)) body: ExchangeInterestInput,
+  ): Promise<ShiftDto> {
+    return this.shifts.setExchangeInterest(org, shiftId(id), body.open);
   }
 
   @Delete(':shiftId')

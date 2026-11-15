@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { RuleCode } from './errors';
-import type { Preference } from './preferences';
 
 /**
  * Direct two-person shift trades (ADR-29). A proposes: "I give you my shift X, you give me your
@@ -93,33 +92,65 @@ export interface TradeReviewDto extends TradeDto {
   recheck: TradeCheck;
 }
 
-/** Why a suggested exchange fits; codes the UI turns into text. Never pay or tips. */
-export interface TradeOptionReasons {
-  /** Incoming minus outgoing scheduled minutes, from the caller's side. 0 = same hours. */
-  hoursDeltaMin: number;
-  /** The caller's own availability preference for the shift they would receive. */
-  myPreference: Preference;
-  sameDay: boolean;
-}
+export const TRADE_MATCH_TYPES = ['MUTUAL_INTEREST', 'POTENTIAL'] as const;
+export type TradeMatchType = (typeof TRADE_MATCH_TYPES)[number];
+
+export const MATCH_TYPE_LABELS: Record<TradeMatchType, string> = {
+  MUTUAL_INTEREST: 'Mutually interested match',
+  POTENTIAL: 'Potential match',
+};
+
+/** Why a suggested exchange fits, in display order. Never pay or tips. */
+export const TRADE_REASON_CODES = [
+  'COWORKER_INTERESTED', // owner opted this shift in
+  'PREFERRED_TIME', // caller's preference for the incoming shift is PREFERRED
+  'BETTER_FIT', // incoming ranks above the caller's outgoing shift, and is not PREFERRED
+  'SAME_DURATION', // durationDeltaMin === 0
+  'SAME_DAY',
+  'SCHEDULES_COMPATIBLE', // always present: both final schedules passed the rules
+  'AVOID_TIME', // caller's preference for the incoming shift is AVOID
+] as const;
+export type TradeReasonCode = (typeof TRADE_REASON_CODES)[number];
 
 export interface TradeOptionDto {
   shift: TradeShiftDto;
   ownerMembershipId: string;
   ownerName: string;
-  reasons: TradeOptionReasons;
+  matchType: TradeMatchType;
+  /** In TRADE_REASON_CODES order. Only about the caller and the two shifts, never the coworker's preferences. */
+  reasons: TradeReasonCode[];
+  /** Incoming minus outgoing scheduled minutes. Scheduled time only; breaks and pay are not modelled. */
+  durationDeltaMin: number;
 }
 
-/** Plain-English labels for a reason set, best first. */
-export function tradeReasonLabels(r: TradeOptionReasons): string[] {
+const REASON_LABELS: Record<Exclude<TradeReasonCode, 'SAME_DURATION'>, string> = {
+  COWORKER_INTERESTED: 'Coworker has expressed interest in exchanging',
+  PREFERRED_TIME: 'Matches your preferred hours',
+  BETTER_FIT: 'Fits your preferences better than your current shift',
+  SAME_DAY: 'Same day',
+  SCHEDULES_COMPATIBLE: 'Both schedules are compatible',
+  AVOID_TIME: 'In a time you prefer to avoid',
+};
+
+/** Plain-English labels in code order; the duration line sits where SAME_DURATION would. */
+export function tradeReasonLabels(
+  o: Pick<TradeOptionDto, 'reasons' | 'durationDeltaMin'>,
+): string[] {
   const out: string[] = [];
-  if (r.hoursDeltaMin === 0) out.push('Same scheduled hours');
-  else {
-    const h = Math.abs(r.hoursDeltaMin) / 60;
-    const n = Number.isInteger(h) ? `${h}` : h.toFixed(1);
-    out.push(r.hoursDeltaMin > 0 ? `${n} h more for you` : `${n} h fewer for you`);
+  for (const code of TRADE_REASON_CODES) {
+    if (code === 'SAME_DURATION') {
+      if (o.durationDeltaMin === 0) {
+        if (o.reasons.includes(code)) out.push('Same scheduled duration');
+      } else {
+        const h = Math.abs(o.durationDeltaMin) / 60;
+        const n = Number.isInteger(h) ? `${h}` : h.toFixed(1);
+        out.push(
+          o.durationDeltaMin > 0
+            ? `${n} h longer than your shift`
+            : `${n} h shorter than your shift`,
+        );
+      }
+    } else if (o.reasons.includes(code)) out.push(REASON_LABELS[code]);
   }
-  if (r.sameDay) out.push('Same day');
-  if (r.myPreference === 'PREFERRED') out.push('Fits your preferred times');
-  if (r.myPreference === 'AVOID') out.push('In a time you prefer to avoid');
   return out;
 }

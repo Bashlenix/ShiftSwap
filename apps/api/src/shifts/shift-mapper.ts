@@ -1,4 +1,4 @@
-import type { RuleCode, ShiftDto } from '@shiftswap/shared';
+import type { AccessLevel, RuleCode, ShiftDto } from '@shiftswap/shared';
 import type { Prisma, Shift } from '../generated/prisma/client';
 
 /** Shift + required skills + id of its OPEN offer (at most one, partial unique index). */
@@ -12,7 +12,31 @@ export type ShiftRow = Shift & {
   offers?: { id: string }[];
 };
 
-export function toShiftDto(row: ShiftRow): ShiftDto {
+/** The opt-in counts only while the marker is still the assignee. */
+export function isOpenToExchange(s: {
+  assignedMembershipId: string | null;
+  exchangeOpenByMembershipId: string | null;
+}): boolean {
+  return s.assignedMembershipId !== null && s.exchangeOpenByMembershipId === s.assignedMembershipId;
+}
+
+/** Who reads a shift DTO: decides whether the exchange opt-in is shown. */
+export interface ShiftViewer {
+  membershipId: string;
+  accessLevel: AccessLevel;
+}
+
+/**
+ * The opt-in is private: shown only to the shift's assignee and to managers/admins. Everyone
+ * else reads `false`; employees see it only as a match label in `/trades/options`.
+ */
+function visibleOpenToExchange(row: ShiftRow, viewer: ShiftViewer): boolean {
+  const mayView =
+    viewer.accessLevel !== 'EMPLOYEE' || row.assignedMembershipId === viewer.membershipId;
+  return mayView && isOpenToExchange(row);
+}
+
+export function toShiftDto(row: ShiftRow, viewer: ShiftViewer): ShiftDto {
   return {
     id: row.id,
     startAt: row.startAt.toISOString(),
@@ -23,6 +47,7 @@ export function toShiftDto(row: ShiftRow): ShiftDto {
     notes: row.notes,
     version: row.version,
     openOfferId: row.offers?.[0]?.id ?? null,
+    openToExchange: visibleOpenToExchange(row, viewer),
   };
 }
 

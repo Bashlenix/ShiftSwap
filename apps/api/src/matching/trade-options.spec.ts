@@ -1,3 +1,4 @@
+import type { Preference } from '@shiftswap/shared';
 import { DateTime } from 'luxon';
 import type { LoadedCandidate } from './eligibility-loader';
 import { selectTradeOptions, type TradeOptionCandidate } from './trade-options';
@@ -45,7 +46,7 @@ function cand(
   id: string,
   a: string,
   b: string,
-  over: { owner?: LoadedCandidate | null; ownerId?: string } = {},
+  over: { owner?: LoadedCandidate | null; ownerId?: string; ownerInterested?: boolean } = {},
 ): TradeOptionCandidate {
   const ownerId = over.ownerId ?? `o-${id}`;
   const s = sh(id, a, b);
@@ -54,8 +55,14 @@ function cand(
     ownerMembershipId: ownerId,
     ownerName: `Owner ${id}`,
     owner: over.owner === null ? undefined : (over.owner ?? loaded(person(ownerId), [s])),
+    ownerInterested: over.ownerInterested ?? false,
   };
 }
+/** The owner's view of the caller's shift (the target), e.g. PREFERRED or AVOID. */
+const withPref = (l: LoadedCandidate, preference: Preference): LoadedCandidate => ({
+  ...l,
+  preference,
+});
 const idsOf = (r: ReturnType<typeof selectTradeOptions>) => r.map((x) => x.candidate.shift.id);
 
 describe('selectTradeOptions', () => {
@@ -114,18 +121,98 @@ describe('selectTradeOptions', () => {
     expect(idsOf(r)).toEqual(['ok']);
   });
 
-  it('orders by smaller hour difference first, not by start time', () => {
+  it('ranks a mutually preferred option above a closer-duration option the coworker avoids', () => {
+    const pa = sh('pref', '2026-11-12T10:00', '2026-11-12T16:00'); // +2 h
+    const aa = sh('avoid', '2026-11-11T10:00', '2026-11-11T14:00'); // +0 h
     const r = selectTradeOptions(
       me(),
       mine,
       [
-        cand('early-long', '2026-11-11T10:00', '2026-11-11T16:00'), // +2 h, earlier
-        cand('late-same', '2026-11-13T10:00', '2026-11-13T14:00'), // +0 h, later
+        cand('avoid', '2026-11-11T10:00', '2026-11-11T14:00', {
+          owner: withPref(loaded(person('o-avoid'), [aa]), 'AVOID'),
+        }),
+        cand('pref', '2026-11-12T10:00', '2026-11-12T16:00', {
+          owner: withPref(loaded(person('o-pref'), [pa]), 'PREFERRED'),
+        }),
+      ],
+      TZ,
+    );
+    expect(idsOf(r)).toEqual(['pref', 'avoid']);
+    expect(r[0].score.total).toBe(60);
+    expect(r[1].score.total).toBe(47);
+  });
+
+  it('an opted-in shift outranks an otherwise identical one and is MUTUAL_INTEREST', () => {
+    const r = selectTradeOptions(
+      me(),
+      mine,
+      [
+        cand('a-plain', '2026-11-11T10:00', '2026-11-11T14:00'),
+        cand('z-opted', '2026-11-09T10:00', '2026-11-09T14:00', { ownerInterested: true }),
+      ],
+      TZ,
+    );
+    expect(idsOf(r)).toEqual(['z-opted', 'a-plain']);
+    expect(r.map((x) => x.score.matchType)).toEqual(['MUTUAL_INTEREST', 'POTENTIAL']);
+    expect(r[0].score.reasons[0]).toBe('COWORKER_INTERESTED');
+  });
+
+  it('an ineligible opted-in, mutually preferred option is still dropped (score never overrides eligibility)', () => {
+    const s = sh('x', '2026-11-11T10:00', '2026-11-11T14:00');
+    const r = selectTradeOptions(
+      me(),
+      mine,
+      [
+        cand('x', '2026-11-11T10:00', '2026-11-11T14:00', {
+          ownerInterested: true,
+          owner: withPref(loaded(person('o-x', { hasLogin: false }), [s]), 'PREFERRED'),
+        }),
+      ],
+      TZ,
+    );
+    expect(r).toEqual([]);
+  });
+
+  it('returns [] when nothing is eligible', () => {
+    const s = sh('x', '2026-11-11T10:00', '2026-11-11T14:00');
+    const r = selectTradeOptions(
+      me(),
+      mine,
+      [
+        cand('x', '2026-11-11T10:00', '2026-11-11T14:00', {
+          owner: loaded(person('o-x', { status: 'DEACTIVATED' }), [s]),
+        }),
+      ],
+      TZ,
+    );
+    expect(r).toEqual([]);
+  });
+
+  it('returns different durations, the closer one first when preferences are equal', () => {
+    const r = selectTradeOptions(
+      me(),
+      mine,
+      [
+        cand('early-long', '2026-11-11T10:00', '2026-11-11T16:00'), // +2 h
+        cand('late-same', '2026-11-13T10:00', '2026-11-13T14:00'), // +0 h
       ],
       TZ,
     );
     expect(idsOf(r)).toEqual(['late-same', 'early-long']);
-    expect(r.map((x) => x.reasons.hoursDeltaMin)).toEqual([0, 120]);
+    expect(r.map((x) => x.score.durationDeltaMin)).toEqual([0, 120]);
+  });
+
+  it('DST night: durationDeltaMin uses real minutes (01:00-05:00 on 2026-03-29 is 180)', () => {
+    const outgoing = sh('mine', '2026-03-28T10:00', '2026-03-28T14:00'); // 240 min
+    const target: TargetShift = { ...outgoing, requiredSkillIds: [], assignedMembershipId: 'me' };
+    const r = selectTradeOptions(
+      loaded(person('me'), [outgoing]),
+      target,
+      [cand('dst', '2026-03-29T01:00', '2026-03-29T05:00')],
+      TZ,
+    );
+    expect(idsOf(r)).toEqual(['dst']);
+    expect(r[0].score.durationDeltaMin).toBe(-60);
   });
 
   it('breaks full ties by closeness of start, then shift id, whatever the input order', () => {
@@ -138,6 +225,35 @@ describe('selectTradeOptions', () => {
     const after = cand('a-id', '2026-11-11T10:00', '2026-11-11T14:00');
     expect(idsOf(selectTradeOptions(me(), mine, [before, after], TZ))).toEqual(['a-id', 'b-id']);
     expect(idsOf(selectTradeOptions(me(), mine, [after, before], TZ))).toEqual(['a-id', 'b-id']);
+  });
+
+  it('wires each side’s preferences to the right shift: incoming vs. outgoing', () => {
+    // Me: AVOID my own Tue morning/afternoon shift, PREFER the incoming Wed afternoon one.
+    // Owner: AVOID their own Wed afternoon shift, NEUTRAL about mine (Tue).
+    const theirShift = sh('x', '2026-11-11T12:00', '2026-11-11T16:00'); // Wed, 4 h
+    const meCtx: LoadedCandidate = {
+      ...me(),
+      preferences: [
+        { weekday: 1, slot: 'MORNING', value: 'AVOID' },
+        { weekday: 2, slot: 'AFTERNOON', value: 'PREFERRED' },
+      ],
+    };
+    const owner: LoadedCandidate = {
+      ...loaded(person('o-x'), [theirShift]),
+      preferences: [{ weekday: 2, slot: 'AFTERNOON', value: 'AVOID' }],
+    };
+    const r = selectTradeOptions(
+      meCtx,
+      mine,
+      [cand('x', '2026-11-11T12:00', '2026-11-11T16:00', { owner })],
+      TZ,
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0].score.reasons).toContain('PREFERRED_TIME');
+    expect(r[0].score.reasons).not.toContain('AVOID_TIME');
+    // mine: PREFERRED incoming (15) + better than AVOID outgoing (10); theirs: NEUTRAL incoming
+    // (8) + better than their AVOID outgoing (10); no one-sided penalty.
+    expect(r[0].score.breakdown).toMatchObject({ mine: 25, theirs: 18, penalty: 0 });
   });
 
   it('returns at most 8', () => {

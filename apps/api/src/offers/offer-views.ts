@@ -6,7 +6,7 @@ import type {
   RankedAcceptanceDto,
 } from '@shiftswap/shared';
 import type { Offer, Prisma } from '../generated/prisma/client';
-import { SHIFT_INCLUDE, toShiftDto, type ShiftRow } from '../shifts/shift-mapper';
+import { SHIFT_INCLUDE, toShiftDto, type ShiftRow, type ShiftViewer } from '../shifts/shift-mapper';
 
 /**
  * Include for summaries: shift (+ open offer id), the owner's name, the caller's own acceptance,
@@ -30,14 +30,14 @@ export type OfferRow = Offer & {
   _count: { acceptances: number };
 };
 
-export function toOfferSummary(row: OfferRow): OfferSummaryDto {
+export function toOfferSummary(row: OfferRow, viewer: ShiftViewer): OfferSummaryDto {
   return {
     id: row.id,
     kind: row.kind,
     status: row.status,
     expiresAt: row.expiresAt.toISOString(),
     version: row.version,
-    shift: toShiftDto(row.shift),
+    shift: toShiftDto(row.shift, viewer),
     originalOwnerMembershipId: row.originalOwnerMembershipId,
     originalOwnerName: row.originalOwner?.displayName ?? null,
     myAcceptanceStatus: row.acceptances[0]?.status ?? null,
@@ -45,8 +45,12 @@ export function toOfferSummary(row: OfferRow): OfferSummaryDto {
   };
 }
 
-export function toOfferDetail(row: OfferRow, acceptances: RankedAcceptanceDto[]): OfferDetailDto {
-  return { ...toOfferSummary(row), acceptances };
+export function toOfferDetail(
+  row: OfferRow,
+  viewer: ShiftViewer,
+  acceptances: RankedAcceptanceDto[],
+): OfferDetailDto {
+  return { ...toOfferSummary(row, viewer), acceptances };
 }
 
 export function toAcceptanceDto(row: {

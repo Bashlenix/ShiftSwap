@@ -14,9 +14,14 @@ function dayParts(instant: string, timeZone: string) {
   return { weekday: p.weekday, day: p.day, month: p.month };
 }
 
+/** Scheduled hours between two instants, rounded to one decimal: `7.5`. Never pay. */
+export function hoursBetween(startAt: string, endAt: string): number {
+  return Math.round(((Date.parse(endAt) - Date.parse(startAt)) / 3_600_000) * 10) / 10;
+}
+
 /** `5 hours`, `7.5 hours`, `1 hour`. */
 export function shiftHours(startAt: string, endAt: string): string {
-  const h = Math.round(((Date.parse(endAt) - Date.parse(startAt)) / 3_600_000) * 10) / 10;
+  const h = hoursBetween(startAt, endAt);
   return `${h} ${h === 1 ? 'hour' : 'hours'}`;
 }
 

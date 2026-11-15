@@ -10,6 +10,7 @@ import { DomainError } from '../common/domain-error';
 import type { Prisma, TradeRequest } from '../generated/prisma/client';
 import { EligibilityLoader } from '../matching/eligibility-loader';
 import { selectTradeOptions } from '../matching/trade-options';
+import { isOpenToExchange } from '../shifts/shift-mapper';
 import { NotificationsService } from '../notifications/notifications.service';
 import { lockOpenOffersOf, lockShifts } from '../offers/offer-locks';
 import { PrismaService } from '../prisma/prisma.service';
@@ -150,9 +151,9 @@ export class TradesService {
   }
 
   /**
-   * Suggested exchanges for one of the caller's shifts (max 8, ranked). Read-only. About 11
+   * Suggested exchanges for one of the caller's shifts (max 8, ranked by mutual score). Read-only. About 11
    * queries regardless of org size: the caller's shift (2), its open offer / active trade
-   * checks (2, parallel), candidate shifts with skills and owner names (3), and ONE loader call
+   * checks (2, parallel), candidate shifts with skills, owner names and the exchange opt-in column (3), and ONE loader call
    * (4) for every active member, with a window covering all candidates, so the caller's and
    * every owner's schedule come from the same load (no per-candidate queries).
    */
@@ -202,12 +203,13 @@ export class TradesService {
                 ownerMembershipId: r.assignedMembershipId,
                 ownerName: r.assignedMembership.displayName,
                 owner: loaded.get(r.assignedMembershipId),
+                ownerInterested: isOpenToExchange(r),
               },
             ]
           : [],
       ),
       org.timezone,
-    ).map(({ candidate, reasons }) => toTradeOptionDto(candidate, reasons));
+    ).map(({ candidate, score }) => toTradeOptionDto(candidate, score));
   }
 
   /** The two parties and managers see a trade; anyone else gets 404. */

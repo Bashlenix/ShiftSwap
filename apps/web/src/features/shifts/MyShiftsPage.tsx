@@ -45,6 +45,7 @@ export function MyShiftsPage() {
   const { error, notice, mutation } = useOfferMutation();
   const feedbackRef = useRef<HTMLDivElement>(null);
   const focusFeedback = useRef(false);
+  // The shift as it was when the dialog opened; the dialog reads the live row below.
   const [changing, setChanging] = useState<ShiftDto | null>(null);
   const [tradeNotice, setTradeNotice] = useState<string | null>(null);
   const trades = useMyTrades();
@@ -62,6 +63,11 @@ export function MyShiftsPage() {
     queryFn: () =>
       apiFetch<ShiftDto[]>(orgApi(org, `/shifts?mine=true&from=${range.from}&to=${range.to}`)),
   });
+  // The refetched row, so changes saved inside the dialog (the exchange opt-in) show when a step
+  // is reopened; the snapshot only if the row has left the list meanwhile.
+  const changingShift = changing
+    ? (shifts.data?.find((s) => s.id === changing.id) ?? changing)
+    : null;
   const myOffers = useQuery({
     queryKey: ['offers', org.organizationId, 'mine'],
     queryFn: () => apiFetch<OfferSummaryDto[]>(orgApi(org, '/offers?scope=mine')),
@@ -255,7 +261,7 @@ export function MyShiftsPage() {
       </div>
 
       <ChangeShiftDialog
-        shift={changing}
+        shift={changingShift}
         onClose={() => setChanging(null)}
         onGiveAway={giveAway}
         onExchangeProposed={(text) => {

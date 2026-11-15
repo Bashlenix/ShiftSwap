@@ -7,16 +7,19 @@ import {
   openPage,
 } from './helpers';
 
-// Runs in the chromium project after swap-flow.spec.ts (alphabetical order, one worker), so
-// Lukas already holds Anna's former 18:00–23:00 give-away shift. Mia's 13:00–19:00 shift and
-// Lukas's 17:00–23:00 shift are in the seeded PROPOSED exchange, and people-flow later needs
-// Mia's 13:00–19:00 shift, so this journey swaps Mia's overnight shift instead. That leaves
-// exactly one compatible option for it: Lukas's 18:00–23:00 shift. The tests in this file
-// depend on each other's order.
+// Runs in the chromium project after swap-flow.spec.ts (alphabetical order, one worker), but
+// only uses shifts that exist on a fresh seed, so it also runs alone. Mia's 13:00–19:00 shift
+// and Lukas's 17:00–23:00 shift are in the seeded PROPOSED exchange, and people-flow later needs
+// Mia's 13:00–19:00 shift, so this journey swaps Mia's overnight shift instead. Its suggestions:
+// Anna's 09:00–17:00 shift, which Anna opted in (a mutual match, ranked first), and Lukas's
+// 12:00–17:00 shift (a potential match), plus Lukas's 18:00–23:00 shift once swap-flow gave it
+// to him. The proposal uses Lukas's 12:00–17:00 shift. The tests in this file depend on each
+// other's order.
 test.describe.configure({ mode: 'serial' });
 
 const MIA_GIVES = '22:00–06:00'; // overnight, shown as "22:00–06:00 (+1)"
-const LUKAS_GIVES = '18:00–23:00';
+const LUKAS_GIVES = '12:00–17:00'; // seeded, never opted in
+const ANNA_OFFERS = '09:00–17:00';
 const MOBILE = { width: 375, height: 800 };
 
 function myShifts(page: Page) {
@@ -45,9 +48,29 @@ test('Mia proposes to exchange her overnight shift with Lukas (375 px wide)', as
   });
   await expect(choose).toBeVisible();
   // Lukas's 17:00–23:00 shift is already in the seeded exchange, so it is not offered again.
-  await expect(dialog.getByRole('button', { name: /^Choose exchange/ })).toHaveCount(1);
+  const options = dialog.getByRole('button', { name: /^Choose exchange/ });
+  expect(await options.count()).toBeGreaterThanOrEqual(2);
+  // Each suggestion says what kind of match it is and why, in plain words.
+  await expect(options.first()).toHaveAccessibleName(
+    new RegExp(`^Choose exchange with Anna Schmidt, .*${ANNA_OFFERS}`),
+  );
+  // `has` locators are resolved inside each list item, so they start from `page`.
+  const suggestion = (name: string, time: string) =>
+    dialog.getByRole('listitem').filter({
+      has: page.getByRole('button', {
+        name: new RegExp(`^Choose exchange with ${name}, .*${time}`),
+      }),
+    });
+  const annaCard = suggestion('Anna Schmidt', ANNA_OFFERS);
+  await expect(annaCard.getByText('Mutually interested match')).toBeVisible();
+  await expect(annaCard.getByText('Coworker has expressed interest in exchanging')).toBeVisible();
+  const lukasCard = suggestion('Lukas Wolf', LUKAS_GIVES);
+  await expect(lukasCard.getByText('Potential match')).toBeVisible();
+  await expect(lukasCard.getByText('Both schedules are compatible')).toBeVisible();
+  await expect(dialog).not.toContainText(/MUTUAL_INTEREST|POTENTIAL|score/);
   await expectNoHorizontalScroll(page);
   await expectTouchTarget(choose);
+  await expectTouchTarget(lukasCard);
   await expectTouchTarget(dialog.getByRole('button', { name: 'Back' }));
   await expectNoSeriousAxeViolations(page);
 
@@ -57,7 +80,8 @@ test('Mia proposes to exchange her overnight shift with Lukas (375 px wide)', as
   await expect(dialog.getByText('You get from Lukas Wolf')).toBeVisible();
   await expect(dialog).toContainText(MIA_GIVES);
   await expect(dialog).toContainText(LUKAS_GIVES);
-  const send = dialog.getByRole('button', { name: 'Send exchange request' });
+  await expect(dialog.getByText('Potential match')).toBeVisible();
+  const send = dialog.getByRole('button', { name: 'Propose exchange' });
   await expectTouchTarget(send);
   await expectNoHorizontalScroll(page);
   await expectNoSeriousAxeViolations(page);

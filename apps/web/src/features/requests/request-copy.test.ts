@@ -21,6 +21,7 @@ const offer = (extra: Partial<OfferSummaryDto> = {}, assignedTo: string | null =
       notes: null,
       version: 1,
       openOfferId: null,
+      openToExchange: false,
     },
     originalOwnerMembershipId: ME,
     originalOwnerName: 'Me',

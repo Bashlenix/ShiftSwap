@@ -7,7 +7,7 @@ import type { OrgContext } from '../src/tenancy/org-context.decorator';
 import { createApp } from '../src/app.factory';
 import { createAuth } from '../src/auth/auth';
 import { PrismaService } from '../src/prisma/prisma.service';
-import type { OfferDetailDto, TradeReviewDto } from '@shiftswap/shared';
+import type { OfferDetailDto, TradeOptionDto, TradeReviewDto } from '@shiftswap/shared';
 import { DEMO_OFFER_LEAD_MIN, DEMO_PASSWORD } from '../src/seed/demo-data';
 import { seedDemo } from '../src/seed/seed-demo';
 
@@ -17,7 +17,7 @@ const COUNTS = {
   memberships: 9,
   skills: 4,
   preferences: 14,
-  shifts: 10,
+  shifts: 12,
   offers: 2,
   acceptances: 2,
   invites: 1,
@@ -147,7 +147,7 @@ describe('seedDemo', () => {
     it('every seeded shift and offer expiry lies after the seeding time', async () => {
       const now = new Date();
       const shifts = await prisma.shift.findMany();
-      expect(shifts).toHaveLength(10);
+      expect(shifts).toHaveLength(12);
       for (const s of shifts) expect(s.startAt.getTime()).toBeGreaterThan(now.getTime());
       for (const o of await prisma.offer.findMany()) {
         expect(o.expiresAt.getTime()).toBeGreaterThan(now.getTime());
@@ -264,6 +264,8 @@ describe('seedDemo', () => {
         'S-1006',
         'S-1007',
         'S-1008',
+        'S-1009',
+        'S-1010',
       ]);
       expect(shifts.every((s) => s.source === 'MANUAL')).toBe(true);
       expect(shifts.find((s) => s.externalId === 'S-1007')!.assignedMembership?.displayName).toBe(
@@ -331,6 +333,45 @@ describe('seedDemo', () => {
         initiator: { failedRules: [] },
         counterparty: { failedRules: [] },
       });
+    });
+
+    it("Mia's opted-in overnight L8: Anna's L9 is a mutual match, Lukas's L10 a potential one", async () => {
+      const opted = await prisma.shift.findMany({
+        where: { exchangeOpenByMembershipId: { not: null } },
+        include: { assignedMembership: true },
+        orderBy: { externalId: 'asc' },
+      });
+      expect(opted.map((s) => [s.externalId, s.assignedMembership?.displayName])).toEqual([
+        ['S-1008', 'Mia Hoffmann'],
+        ['S-1009', 'Anna Schmidt'],
+      ]);
+      // Stored as the member who opted in, which is the current owner.
+      expect(opted.every((s) => s.exchangeOpenByMembershipId === s.assignedMembershipId)).toBe(
+        true,
+      );
+
+      const l8 = opted[0];
+      const cookie = await signIn('mia@shiftswap.test', '10.9.0.4');
+      const res = await request(app.getHttpServer())
+        .get(`/api/v1/orgs/${l8.organizationId}/trades/options?shiftId=${l8.id}`)
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', cookie)
+        .expect(200);
+      const options = res.body as TradeOptionDto[];
+      // Fresh seed: Anna's opted-in L9 first, then Lukas's L10 (not opted in). L5 is still in
+      // Anna's open give-away, so it is not offered.
+      const l10 = await prisma.shift.findFirstOrThrow({ where: { externalId: 'S-1010' } });
+      expect(options.map((o) => [o.shift.id, o.ownerName, o.matchType])).toEqual([
+        [opted[1].id, 'Anna Schmidt', 'MUTUAL_INTEREST'],
+        [l10.id, 'Lukas Wolf', 'POTENTIAL'],
+      ]);
+      // Mia avoids evenings, so both day shifts are a better fit. (SAME_DURATION is left out: on
+      // a DST night the overnight shift is 7 or 9 h.)
+      expect(options[0].reasons).toEqual(
+        expect.arrayContaining(['COWORKER_INTERESTED', 'BETTER_FIT', 'SCHEDULES_COMPATIBLE']),
+      );
+      expect(options[1].reasons).toEqual(['BETTER_FIT', 'SCHEDULES_COMPATIBLE']);
+      expect(options.flatMap((o) => o.reasons)).not.toContain('AVOID_TIME');
     });
 
     it('offers: give-away by Anna with Lukas first, open shift by Tom', async () => {

@@ -275,7 +275,7 @@ Key properties:
 
 ## 12. Frontend Architecture
 
-Eleven screens (My Trades added with ADR-29, since turned into My Requests), mobile-first for employees, desktop-first for managers. The employee screens share one flow: My Shifts → Change this shift → Exchange or Give away; Find Extra Shifts for open shifts and give-aways; My Requests for the status of all three. They only compose the existing offer and trade endpoints, no API was added. Server data lives only in TanStack Query; no Redux/Zustand.
+Eleven screens (My Trades added with ADR-29, since turned into My Requests), mobile-first for employees, desktop-first for managers. The employee screens share one flow: My Shifts → Change this shift → Exchange or Give away; Find Extra Shifts for open shifts and give-aways; My Requests for the status of all three. They compose the offer and trade endpoints. The exchange step added two API changes (ADR-30): `GET /trades/options` now returns ranked, explained suggestions, and `PUT /shifts/:id/exchange-interest` lets the owner mark a shift as open to exchange. The exchange step (`ExchangePicker`) shows the top 3 suggestions with a "See n more" button, each with a match-type label and plain-language reasons, then a review step with "Propose exchange"; the opt-in checkbox sits in the same step. Server data lives only in TanStack Query; no Redux/Zustand.
 
 | # | Screen | Route | Audience |
 | --- | --- | --- | --- |
@@ -351,7 +351,7 @@ PostgreSQL, one shared schema, `organization_id` on every org-owned table. All t
 | `invites` | id, organization\_id, membership\_id, email, token\_hash, expires\_at, accepted\_at, created\_by | unique(token\_hash) |
 | `skills` | id, organization\_id, name | unique(org, name) |
 | `membership_skills` | membership\_id, skill\_id | PK(membership\_id, skill\_id) |
-| `shifts` | id, organization\_id, start\_at, end\_at, assigned\_membership\_id?, location?, notes?, external\_id?, source, version, deleted\_at? | check(end\_at > start\_at); idx(org, start\_at); idx(assigned\_membership\_id, start\_at); unique(org, external\_id) |
+| `shifts` | id, organization\_id, start\_at, end\_at, assigned\_membership\_id?, location?, notes?, external\_id?, source, version, deleted\_at?, exchange\_open\_by\_membership\_id? | check(end\_at > start\_at); idx(org, start\_at); idx(assigned\_membership\_id, start\_at); idx(exchange\_open\_by\_membership\_id); unique(org, external\_id) |
 | `shift_skills` | shift\_id, skill\_id | PK(shift\_id, skill\_id) |
 | `unavailabilities` | id, organization\_id, membership\_id, start\_at, end\_at | idx(membership\_id, start\_at) |
 | `preferences` | membership\_id, weekday (0–6), slot, value | PK(membership\_id, weekday, slot); only non-neutral rows stored |
@@ -367,6 +367,7 @@ PostgreSQL, one shared schema, `organization_id` on every org-owned table. All t
 - A placeholder is a membership with `user_id = null`.
 - Shifts are soft-deleted (`deleted_at`) so offers and audit entries keep a valid reference; purged by retention.
 - The partial unique index guarantees at most one open offer per shift at DB level.
+- `exchange_open_by_membership_id` (FK to `memberships`, `ON DELETE SET NULL`, ADR-30) stores **who** marked the shift as open to exchange, not a plain flag. The opt-in counts only while that member is still the assignee (`isOpenToExchange` in `shift-mapper.ts`), so a reassignment, give-away or exchange ends it without any extra write. Writing it does not change `version` (it is a statement by the owner, not a schedule change), but each effective change is audited as `shift.exchange_interest_set` (before/after `{ openToExchange }`, actor = the owner) in the same transaction; a repeated identical call writes no second entry.
 - `external_id` + `source` (`MANUAL`, `CSV`, later e.g. `PERSONIO`) prepare integrations without schema redesign.
 - Migrations via Prisma Migrate; the partial unique index and row-lock queries are hand-written SQL in migrations/raw queries.
 
@@ -424,6 +425,7 @@ erDiagram
         timestamptz start_at
         timestamptz end_at
         uuid assigned_membership_id FK
+        uuid exchange_open_by_membership_id FK
         int version
         string external_id
     }
@@ -458,6 +460,7 @@ interface Shift {
   requiredSkillIds: string[];
   assignedMembershipId: string | null; // null = unassigned / open
   version: number;
+  exchangeOpenByMembershipId: string | null; // ADR-30; counts only while it equals assignedMembershipId
 }
 
 interface Offer {
@@ -623,6 +626,97 @@ function checkEligibility(ctx: EligibilityContext, shift: Shift): EligibilityRes
 
 **Known limitation:** checks are per organisation; conflicts with shifts at another employer are invisible by design.
 
+**Mutual exchange recommendations (2026-11-15, ADR-30)**
+
+When an employee chooses "Exchange this shift", `GET /orgs/:orgId/trades/options?shiftId=` lists colleague shifts they could swap with, ranked and explained. The list is **advisory only**: it never creates, accepts or approves a trade. A proposal still goes through `POST /trades`, the colleague's consent and manager approval, each with its own authoritative recheck.
+
+*Implemented*
+
+1. **Eligibility first.** Candidates are colleague shifts in the next 14 days (after the lead time) with no open offer and no active trade. Before any eligibility check or scoring, at most the first 1000 such shifts by start time (then id) are loaded (`OPTIONS_CANDIDATE_LIMIT` in `trades.service.ts`); in an org with more shifts than that in the window, the later ones are not considered. `selectTradeOptions` (`matching/trade-options.ts`) keeps only those where `checkTrade` passes for **both** final schedules. Scoring only ever sees options that already passed, so a score can never make an ineligible swap appear.
+2. **Score** (`scoreTradeOption`, `matching/trade-score.ts`, pure, 0–100, weights in `TRADE_WEIGHTS`). Inputs: the two shifts, both people's time-of-day preferences for the shift they give and the shift they would get, and the owner's opt-in. Not inputs: swap history, popularity, performance, pay, tips or any inferred profile.
+3. **Rank** (`rankTradeOptions`): score descending, then the start closest to the caller's shift, then shift id. At most 8 options are returned.
+4. **Opt-in.** The owner of a shift can mark it as open to exchange (`PUT /shifts/:id/exchange-interest {open}`). It labels and boosts the shift in other people's suggestions; it never hides or reveals a shift.
+5. **UI.** Top 3 suggestions plus "See n more"; each card shows the match type and reasons in plain language; a review step shows exactly which shifts change; "Propose exchange" sends the request. A stale pick (the shift changed meanwhile, 409/422) returns to a refreshed list with the error and one "Refresh suggestions" button; the empty state keeps the shift and offers Refresh and "Give this shift away instead" (navigation only, never an automatic conversion).
+
+*Match type*
+
+| `matchType` | Meaning | Shown as |
+| --- | --- | --- |
+| `MUTUAL_INTEREST` | The colleague marked this shift as open to exchange | "Mutually interested match" |
+| `POTENTIAL` | Both schedules fit, but the colleague has not said anything | "Potential match" (never worded as willing: "has not said they want to exchange. They can accept or decline.") |
+
+*Reason codes* (`TRADE_REASON_CODES`, returned in this order; the web app turns them into text, codes are never shown)
+
+| Code | When | Shown as |
+| --- | --- | --- |
+| `COWORKER_INTERESTED` | The owner opted the shift in | Coworker has expressed interest in exchanging |
+| `PREFERRED_TIME` | The caller's preference for the incoming shift is PREFERRED | Matches your preferred hours |
+| `BETTER_FIT` | Incoming ranks above the caller's outgoing shift and is not PREFERRED | Fits your preferences better than your current shift |
+| `SAME_DURATION` | Same scheduled minutes | Same scheduled duration (otherwise "n h longer/shorter than your shift" from `durationDeltaMin`) |
+| `SAME_DAY` | Both shifts start on the same org-local date | Same day |
+| `SCHEDULES_COMPATIBLE` | Always: both final schedules passed the rules | Both schedules are compatible |
+| `AVOID_TIME` | The caller's preference for the incoming shift is AVOID | In a time you prefer to avoid |
+
+Every reason is about the caller or the two shifts; none reveals the colleague's preferences.
+
+*Scoring*
+
+Each side (caller = "mine", colleague = "theirs") is scored for the shift it would receive. Preferences use the worst slot the shift touches, as in the give-away ranking above.
+
+| Part | Rule | Points |
+| --- | --- | --- |
+| Incoming preference, per side | PREFERRED 15 · NEUTRAL 8 · AVOID 0 | 0–15 each |
+| Change, per side | Incoming better than outgoing 10 · same 5 · worse 0 (AVOID < NEUTRAL < PREFERRED) | 0–10 each |
+| One-sided penalty | One side gets a better shift while the other lands in AVOID | −15 |
+| Duration similarity | 25 × max(0, 1 − \|Δ minutes\| ÷ 240), rounded | 0–25 |
+| Colleague opted in | Owner marked the shift as open to exchange | 0 or 15 |
+| Date closeness | 10 × max(0, 1 − start distance ÷ 14 days), rounded | 0–10 |
+
+```latex
+\text{total} = \max(0,\; \text{mine} + \text{theirs} - \text{penalty} + \text{duration} + \text{interest} + \text{closeness}), \quad 0 \le \text{total} \le 100
+```
+
+Mutual preference is worth up to 50 (25 per side) and so outweighs duration (25). Tie-break: closest start to the caller's shift, then incoming shift id ascending.
+
+*Worked examples* (the seeded demo data; shifts are placed relative to the seeding day, "day +n" = n days later, org-local time. Mia avoids evenings, Lukas prefers evenings, Anna has no preferences. The numbers are the output of `scoreTradeOption` for these inputs and hold for a week without a clock change: on a DST-change night Mia's overnight shift lasts 7 or 9 h, which changes the duration points and drops `SAME_DURATION`.)
+
+On a fresh seed Mia's overnight shift (day +6, 22:00–06:00) gets two suggestions: Anna's opted-in shift (example 1) and Lukas's day +5 shift (example 2). Lukas's day +3 evening shift is in Anna's open give-away until README step 1 approves Lukas; after that it is a third suggestion (example 3).
+
+1. Mia gives her day +6 22:00–06:00 shift (8 h, EVENING + MORNING → AVOID for her) for Anna's day +6 09:00–17:00 shift (8 h), which Anna opted in.
+   Mine: incoming NEUTRAL 8 + better than AVOID 10 = 18. Theirs (Anna, no preferences): NEUTRAL 8 + same 5 = 13. Penalty 0. Duration: Δ 0 → 25. Interest 15. Closeness: starts 13 h apart → 10 × (1 − 13/336) = 9.6 → 10.
+   **Total 18 + 13 + 25 + 15 + 10 = 81**, `MUTUAL_INTEREST`, reasons `COWORKER_INTERESTED`, `BETTER_FIT`, `SAME_DURATION`, `SAME_DAY`, `SCHEDULES_COMPATIBLE`.
+2. The same Mia shift for Lukas's day +5 12:00–17:00 shift (5 h, AFTERNOON), not opted in.
+   Mine: incoming NEUTRAL 8 + better than AVOID 10 = 18. Theirs (Lukas): Mia's shift touches EVENING (PREFERRED) and MORNING (neutral), worst = NEUTRAL 8; same as his NEUTRAL afternoon shift 5 → 13. Penalty 0. Duration: Δ −180 min → 25 × (1 − 180/240) = 6.25 → 6. Interest 0. Closeness: 34 h apart → 10 × (1 − 34/336) = 9.0 → 9.
+   **Total 18 + 13 + 6 + 0 + 9 = 46**, `POTENTIAL`, reasons `BETTER_FIT`, `SCHEDULES_COMPATIBLE`, shown with "3 h shorter than your shift".
+3. After README step 1: the same Mia shift for Lukas's day +3 18:00–23:00 shift (5 h), not opted in.
+   Mine: incoming AVOID 0 + same (AVOID → AVOID) 5 = 5. Theirs (Lukas): NEUTRAL 8 as above; worse than his PREFERRED evening shift 0 → 8. Penalty 0 (nobody improves). Duration 6 as above. Interest 0. Closeness: 76 h apart → 10 × (1 − 76/336) = 7.7 → 8.
+   **Total 5 + 8 + 6 + 0 + 8 = 27**, `POTENTIAL`, reasons `SCHEDULES_COMPATIBLE`, `AVOID_TIME`.
+
+Order: Anna 81, Lukas day +5 46, Lukas day +3 27. Penalty variant: if Anna avoided **evenings**, Mia would improve while Anna lands in AVOID (Mia's shift touches EVENING) and gives up a NEUTRAL shift: theirs 0 + worse 0 = 0, penalty 15, so 18 + 0 − 15 + 25 + 15 + 10 = 53. (If Anna avoided mornings instead, both shifts touch MORNING: theirs AVOID → AVOID 0 + 5 = 5, penalty 15, total 58.)
+
+*Privacy limits*
+
+- Returned per option: the shift (time, skills, location), the owner's membership id and name, `matchType`, reason codes and `durationDeltaMin`. Never returned: the score or its breakdown, the colleague's preferences, unavailability, other shifts or eligibility codes.
+- The **order** can still hint at a colleague's preference (two otherwise equal options ranked apart). This is accepted: no preference value is returned, and ranking by both sides is the point of the feature.
+- All eligible shifts stay discoverable exactly as before. The opt-in only labels and boosts; it never gates visibility, and not opting in never hides a shift.
+- Who sees the opt-in: `openToExchange` on a `ShiftDto` (shift lists, shift writes, and the shift inside offer lists and details) is `true` only when the opt-in counts **and** the reader is the shift's assignee or has MANAGER access or higher; every other reader gets `false` (`toShiftDto` in `shift-mapper.ts` takes the reader). So colleagues browsing a give-away cannot tell whether its owner opted in. The one place an employee learns about a colleague's opt-in is `GET /trades/options`, as `matchType: MUTUAL_INTEREST` and the reason `COWORKER_INTERESTED` on that colleague's shift.
+
+*Known limitations*
+
+- The opt-in stores the member who opted in and counts only while that member owns the shift. If a shift leaves and later returns to the same member (A → B → A), the earlier opt-in counts again. Accepted: it was that member's own statement about that shift, and a proposal still needs their consent.
+- Suggestions are computed per request and can go stale; propose, accept and approve recheck both schedules and answer 409/422, after which the list is refreshed.
+- Only scheduled minutes are compared; breaks and pay are not modelled, and the UI makes no pay or earnings claims.
+
+*Not implemented (future)*
+
+- Income-aware matching (for example keeping weekly hours or earnings stable).
+- Routine-aware matching (learning a person's usual days or times).
+- Desired-alternative wishes ("I would take any Saturday morning instead").
+- Location scoring (preferring the same site or a shorter commute).
+- Multi-person chains (A → B → C → A); only two-person swaps are suggested.
+
+Test evidence: `trade-score.spec.ts` (weights, penalty, rounding, reasons, tie-break), `trade-options.spec.ts`, `test/trades-options.e2e-spec.ts` (contract, ranking, no leaks), `test/seed-demo.e2e-spec.ts` (the seeded mutual and potential matches on a fresh seed), `ExchangePicker.test.tsx`, `e2e/tests/trade-flow.spec.ts` (375 px).
+
 ## 19. API Design
 
 REST over HTTPS with JSON. Every org-owned resource sits under `/api/v1/orgs/:orgId/...`; the URL carries the tenant, the JWT carries the user. An OpenAPI spec is generated from the NestJS controllers.
@@ -664,6 +758,13 @@ REST over HTTPS with JSON. Every org-owned resource sits under `/api/v1/orgs/:or
 | POST | `/orgs/:orgId/offers/:id/claim` | Employee | Claim open shift |
 | POST | `/orgs/:orgId/offers/:id/approve` | Manager | `{acceptanceId, version}` |
 | POST | `/orgs/:orgId/offers/:id/reject` | Manager | `{version}` |
+| PUT | `/orgs/:orgId/shifts/:id/exchange-interest` | Employee (own shift) | `{open}`: mark / unmark the shift as open to exchange; returns the shift with `openToExchange` (ADR-30) |
+| GET | `/orgs/:orgId/trades?scope=mine\|review` | Employee / Manager | Own exchanges; manager list with live recheck |
+| GET | `/orgs/:orgId/trades/options?shiftId=` | Employee (own shift) | Up to 8 ranked exchange suggestions (see below) |
+| POST | `/orgs/:orgId/trades` | Employee (own shift) | Propose `{myShiftId, theirShiftId}` |
+| GET | `/orgs/:orgId/trades/:id` | Employee (involved) / Manager | Detail |
+| POST | `/orgs/:orgId/trades/:id/accept` · `/decline` · `/cancel` | Employee (involved) | `{version}` |
+| POST | `/orgs/:orgId/trades/:id/approve` · `/reject` | Manager | `{version}` |
 | GET / POST | `/orgs/:orgId/me/unavailability` | Employee | List / add |
 | DELETE | `/orgs/:orgId/me/unavailability/:id` | Employee | Remove |
 | GET / PUT | `/orgs/:orgId/me/preferences` | Employee | Read / replace 7×3 grid |
@@ -674,6 +775,18 @@ REST over HTTPS with JSON. Every org-owned resource sits under `/api/v1/orgs/:or
 | GET | `/orgs/:orgId/exports/shifts?from&to` | Manager | CSV download |
 | GET | `/orgs/:orgId/audit?entityType&entityId&cursor` | Manager | Audit list |
 | GET | `/health/live`, `/health/ready` | Public | Health |
+
+**Exchange suggestions** (`GET /trades/options?shiftId=`): the caller's own, not yet held shift; otherwise 404 (not found or another org), 403 (someone else's shift), 409 `TRADE_CONFLICT` (already offered or in an exchange) or 409 `TRADE_EXPIRED` (too close to the start). Response: `TradeOptionDto[]`, best first, at most 8:
+
+```json
+[{ "shift": { "id": "…", "startAt": "…", "endAt": "…", "requiredSkillIds": ["…"], "location": null },
+   "ownerMembershipId": "…", "ownerName": "Anna Schmidt",
+   "matchType": "MUTUAL_INTEREST",
+   "reasons": ["COWORKER_INTERESTED", "BETTER_FIT", "SAME_DURATION", "SAME_DAY", "SCHEDULES_COMPATIBLE"],
+   "durationDeltaMin": 0 }]
+```
+
+No score, preference or eligibility code is part of the response (§18, privacy limits).
 
 **Status codes:** 200/201 success · 400 validation · 401 no/invalid token · 403 insufficient access level in own org · 404 not found **or other org** · 409 state/version conflict · 422 business rule (ineligible, with `failedRules`) · 429 rate limited.
 
@@ -902,7 +1015,7 @@ The employer (organisation) is the **controller**; ShiftSwap is the **processor*
 | Email, display name, password hash (library-managed), sessions | `users` | Login, notifications |
 | Display name, email (placeholders) | `memberships` | Scheduling before signup |
 | Skills, weekly limit, access level, external id | `memberships` | Eligibility, permissions, integration |
-| Shifts, unavailability periods (no reason), preferences | respective tables | Scheduling and matching |
+| Shifts (incl. the owner's exchange opt-in), unavailability periods (no reason), preferences | respective tables | Scheduling and matching; exchange suggestions return no colleague preference (§18) |
 | Actions with actor id | `audit_logs` | Accountability |
 
 **Not collected:** phone, address, birth date, contract, salary, absence reasons. Unavailability has **no reason field** to avoid health data (GDPR Art. 9).
@@ -1265,3 +1378,4 @@ All records are status **Accepted** (agreed in the grilling session, 2026-10-23)
 | 27 | Minimal data, no unavailability reason, anonymise on account delete, retention 24 mo / 90 d / 30 d | Hard delete user; indefinite retention | GDPR-defensible, history intact | Anonymised rows remain |
 | 28 | Zero-setup demo: opening a Codespace runs everything automatically; demo data is relative to today; Mailpit replaces real email; nothing typed in a terminal | README with setup commands; hosted demo URL | Professor's explicit requirement; reproducible grading | Every PR must keep the Dev Container start path working; demo passwords are public |
 | 29 | Direct exchanges as a separate `trade_requests` aggregate: two-step consent, then manager approval, no auto-approval; the counterparty can withdraw consent until the manager decides (PENDING → DECLINED) (added 2026-11-07) | More offer states / a `TRADE` offer kind; auto-approve when both pass the rules | Offers have one shift and many candidates, a trade has two fixed shifts and two people: one more state machine is simpler than overloading offers. Eligibility re-checked at propose, accept and approve; hour rules are company policy, not a legal-compliance claim | Second workflow to lock, test and notify; lock order grows (§25) |
+| 30 | Mutual exchange recommendations: extend `GET /trades/options` with a weighted 0–100 score over both people's preferences, duration, date closeness and a per-shift owner opt-in (`exchange_open_by_membership_id`); return `matchType` and reason codes, never the score; advisory only (added 2026-11-15) | A second `/trades/recommendations` endpoint; client-side scoring; opt-in as a visibility gate | One endpoint, one candidate load and one eligibility path; scoring in the browser would need colleagues' preferences; gating would hide shifts people could find before | Result order can hint at a colleague's preference; an opt-in revives if the shift returns to the same member (A → B → A) |

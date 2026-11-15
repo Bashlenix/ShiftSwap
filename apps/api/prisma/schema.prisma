@@ -124,6 +124,7 @@ model Membership {
 
   skills              MembershipSkill[]
   assignedShifts      Shift[]           @relation("ShiftAssignee")
+  exchangeOpenShifts  Shift[]           @relation("ShiftExchangeOpenBy")
   unavailabilities    Unavailability[]
   preferences         Preference[]
   originalOwnerOffers Offer[]           @relation("OfferOriginalOwner")
@@ -192,29 +193,34 @@ model MembershipSkill {
 // SQL-only constraint (not expressible in Prisma): CHECK shifts_end_after_start (end_at > start_at).
 // Lives in migration *_shifts_offers; future migrations must not drop it.
 model Shift {
-  id                   String       @id @default(uuid())
-  organizationId       String       @map("organization_id")
-  organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  startAt              DateTime     @map("start_at") @db.Timestamptz(3)
-  endAt                DateTime     @map("end_at") @db.Timestamptz(3)
-  assignedMembershipId String?      @map("assigned_membership_id")
-  assignedMembership   Membership?  @relation("ShiftAssignee", fields: [assignedMembershipId], references: [id], onDelete: Restrict)
-  location             String?
-  notes                String?
-  externalId           String?      @map("external_id")
-  source               String       @default("MANUAL")
-  version              Int          @default(1)
-  deletedAt            DateTime?    @map("deleted_at") @db.Timestamptz(3)
-  createdAt            DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt            DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
-  skills               ShiftSkill[]
-  offers               Offer[]
-  initiatorTrades      TradeRequest[] @relation("TradeInitiatorShift")
-  counterpartyTrades   TradeRequest[] @relation("TradeCounterpartyShift")
+  id                         String         @id @default(uuid())
+  organizationId             String         @map("organization_id")
+  organization               Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  startAt                    DateTime       @map("start_at") @db.Timestamptz(3)
+  endAt                      DateTime       @map("end_at") @db.Timestamptz(3)
+  assignedMembershipId       String?        @map("assigned_membership_id")
+  assignedMembership         Membership?    @relation("ShiftAssignee", fields: [assignedMembershipId], references: [id], onDelete: Restrict)
+  /// Membership that marked this shift "open to exchange". Counts only while it equals
+  /// assignedMembershipId, so a change of owner drops the opt-in without any cleanup write.
+  exchangeOpenByMembershipId String?        @map("exchange_open_by_membership_id")
+  exchangeOpenBy             Membership?    @relation("ShiftExchangeOpenBy", fields: [exchangeOpenByMembershipId], references: [id], onDelete: SetNull)
+  location                   String?
+  notes                      String?
+  externalId                 String?        @map("external_id")
+  source                     String         @default("MANUAL")
+  version                    Int            @default(1)
+  deletedAt                  DateTime?      @map("deleted_at") @db.Timestamptz(3)
+  createdAt                  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  skills                     ShiftSkill[]
+  offers                     Offer[]
+  initiatorTrades            TradeRequest[] @relation("TradeInitiatorShift")
+  counterpartyTrades         TradeRequest[] @relation("TradeCounterpartyShift")
 
   @@unique([organizationId, externalId])
   @@index([organizationId, startAt])
   @@index([assignedMembershipId, startAt])
+  @@index([exchangeOpenByMembershipId])
   @@map("shifts")
 }
 

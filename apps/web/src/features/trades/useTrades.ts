@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ACTIVE_TRADE_STATUSES as ACTIVE_STATUS_LIST,
+  type ShiftDto,
   type TradeDto,
   type TradeOptionDto,
   type TradeReviewDto,
@@ -144,4 +145,27 @@ export function useTradeMutation(onSuccess?: () => void) {
       },
     });
   return { error, notice, mutation, act };
+}
+
+/**
+ * Opt a shift in or out of "open to exchange". The server returns the updated shift. Whatever
+ * the outcome, shifts and the exchange options are refetched so both show the real state.
+ */
+export function useExchangeInterest(shiftId: string) {
+  const org = useOrg();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const mutation = useMutation({
+    mutationFn: (open: boolean) =>
+      apiSend<ShiftDto>('PUT', orgApi(org, `/shifts/${shiftId}/exchange-interest`), { open }),
+    onMutate: () => setError(null),
+    onError: (err) => setError(errorMessage(err, { context: 'trade' })),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['shifts'] }),
+        queryClient.invalidateQueries({ queryKey: ['trades', org.organizationId, OPTIONS_KEY] }),
+      ]);
+    },
+  });
+  return { mutation, error };
 }

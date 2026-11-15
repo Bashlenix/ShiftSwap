@@ -180,7 +180,7 @@ export class OffersService {
         include,
         orderBy,
       });
-      return rows.map(toOfferSummary);
+      return rows.map((r) => toOfferSummary(r, org));
     }
 
     if (scope === 'review') {
@@ -196,7 +196,7 @@ export class OffersService {
         include,
         orderBy,
       });
-      return rows.map(toOfferSummary);
+      return rows.map((r) => toOfferSummary(r, org));
     }
 
     // eligible: OPEN offers on shifts the caller does not hold, passing the hard rules now.
@@ -223,7 +223,7 @@ export class OffersService {
         return entry ? checkEligibility(entry.ctx, target).eligible : false;
       }),
     );
-    return rows.filter((_, i) => checks[i]).map(toOfferSummary);
+    return rows.filter((_, i) => checks[i]).map((r) => toOfferSummary(r, org));
   }
 
   async detail(org: OrgContext, offerId: string): Promise<OfferDetailDto> {
@@ -233,14 +233,14 @@ export class OffersService {
     if (!isManager(org)) {
       const own = row.acceptances[0];
       if (row.originalOwnerMembershipId !== org.membershipId && !own) throw notFound();
-      if (!own) return toOfferDetail(row, []);
+      if (!own) return toOfferDetail(row, org, []);
       const me = await this.prisma.membership.findFirstOrThrow({
         where: { id: org.membershipId, organizationId: org.orgId },
         select: { displayName: true },
       });
       const [ranked] = await this.rank(org, target, [{ ...own, displayName: me.displayName }]);
       // Employees never see scores, only whether they would still pass the rules.
-      return toOfferDetail(row, [{ ...ranked, score: null }]);
+      return toOfferDetail(row, org, [{ ...ranked, score: null }]);
     }
 
     const all = await this.prisma.acceptance.findMany({
@@ -258,7 +258,7 @@ export class OffersService {
       target,
       all.map((a) => ({ ...a, displayName: a.membership.displayName })),
     );
-    return toOfferDetail(row, acceptances);
+    return toOfferDetail(row, org, acceptances);
   }
 
   /* ------------------------------------------------------------------ writes */
@@ -314,7 +314,7 @@ export class OffersService {
       await this.notifyCreated(tx, org, offer, shift);
       return offer.id;
     });
-    return toOfferSummary(await this.findOffer(this.prisma, org, id));
+    return toOfferSummary(await this.findOffer(this.prisma, org, id), org);
   }
 
   /** Accept a give-away. `created` tells the controller 201 vs 200. */
@@ -469,7 +469,7 @@ export class OffersService {
         org.membershipId,
       );
     });
-    return toOfferSummary(await this.findOffer(this.prisma, org, offerId));
+    return toOfferSummary(await this.findOffer(this.prisma, org, offerId), org);
   }
 
   async cancel(org: OrgContext, offerId: string, version: number): Promise<OfferSummaryDto> {
@@ -517,7 +517,7 @@ export class OffersService {
         metadata: { notSelectedAcceptanceIds: notSelected },
       });
     });
-    return toOfferSummary(await this.findOffer(this.prisma, org, offerId));
+    return toOfferSummary(await this.findOffer(this.prisma, org, offerId), org);
   }
 
   /**
@@ -705,7 +705,7 @@ export class OffersService {
         org.membershipId,
       );
     });
-    return toOfferSummary(await this.findOffer(this.prisma, org, offerId));
+    return toOfferSummary(await this.findOffer(this.prisma, org, offerId), org);
   }
 
   /* ------------------------------------------------------------------ helpers */

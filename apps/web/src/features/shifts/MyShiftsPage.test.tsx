@@ -25,6 +25,7 @@ const shift = (id: string, startH: number, extra: object = {}) => ({
   notes: null,
   version: 1,
   openOfferId: null,
+  openToExchange: false,
   ...extra,
 });
 
@@ -187,7 +188,7 @@ describe('MyShiftsPage', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /^Choose exchange with Ben, / }),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Send exchange request' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Propose exchange' }));
     expect(await screen.findByText(/^Exchange request sent to Ben\./)).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -205,7 +206,7 @@ describe('MyShiftsPage', () => {
       await within(dialog).findByRole('button', { name: /^Choose exchange with Ben, / }),
     );
     expect(apiSend).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Send exchange request' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Propose exchange' }));
     await waitFor(() =>
       expect(apiSend).toHaveBeenCalledWith('POST', '/api/v1/orgs/org-1/trades', {
         myShiftId: 's1',
@@ -230,6 +231,58 @@ describe('MyShiftsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('dialog', { name: 'Change this shift' })).toBeVisible();
     expect(apiSend).not.toHaveBeenCalled();
+  });
+
+  it('"Give this shift away instead" from the empty exchange state only opens the explanation', async () => {
+    setup([shift('s1', 48)]);
+    const base = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation((p: string) =>
+      p.includes('/trades/options') ? Promise.resolve([]) : base(p),
+    );
+    renderWithOrg(<MyShiftsPage />);
+    const first = await openChange();
+    await userEvent.click(within(first).getByRole('button', { name: 'Exchange' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Give this shift away instead' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Give this shift away' });
+    expect(dialog).toHaveTextContent('It is not guaranteed that someone takes it.');
+    expect(apiSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps the saved "open to exchange" choice after Back and Exchange again', async () => {
+    let opted = false;
+    setup([]);
+    const base = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation((p: string) =>
+      p.includes('/shifts')
+        ? Promise.resolve([shift('s1', 48, { openToExchange: opted })])
+        : base(p),
+    );
+    apiSend.mockImplementation((method: string, path: string, body: { open: boolean }) => {
+      if (method === 'PUT' && path.endsWith('/exchange-interest')) {
+        opted = body.open;
+        return Promise.resolve(shift('s1', 48, { openToExchange: opted }));
+      }
+      return Promise.reject(new Error('unexpected ' + path));
+    });
+    renderWithOrg(<MyShiftsPage />);
+    const dialog = await openChange();
+    const LABEL = /open to exchanging this shift/;
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Exchange' }));
+    const box = await within(dialog).findByRole('checkbox', { name: LABEL });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await waitFor(() => expect(opted).toBe(true));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('checkbox', { name: LABEL })).toBeEnabled(),
+    );
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Exchange' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('checkbox', { name: LABEL })).toBeChecked(),
+    );
   });
 
   it('shows an offered shift as still mine and withdraws it with the offer version', async () => {

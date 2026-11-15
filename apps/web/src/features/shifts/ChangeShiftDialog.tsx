@@ -121,6 +121,7 @@ function Steps({
               shift={shift}
               onProposed={onExchangeProposed}
               onBack={() => go('choose')}
+              onGiveAwayInstead={() => go('giveAway')}
             />
           </div>
         </>

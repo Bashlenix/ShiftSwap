@@ -5,7 +5,7 @@ import {
   TRADE_STATUSES,
   tradeReasonLabels,
   tradeVersionSchema,
-  type TradeOptionReasons,
+  TRADE_REASON_CODES,
 } from './trades';
 
 const A = '0b7c1b8e-6f1a-4c55-9a51-2f3c1a7d9e01';
@@ -33,26 +33,43 @@ describe('trade contracts', () => {
 });
 
 describe('tradeReasonLabels', () => {
-  const base: TradeOptionReasons = { hoursDeltaMin: 0, myPreference: 'NEUTRAL', sameDay: false };
-
-  it('says same hours when nothing changes', () => {
-    expect(tradeReasonLabels(base)).toEqual(['Same scheduled hours']);
+  it('labels a mutual, preferred, same-duration option in code order', () => {
+    expect(
+      tradeReasonLabels({
+        reasons: ['COWORKER_INTERESTED', 'PREFERRED_TIME', 'SAME_DURATION', 'SCHEDULES_COMPATIBLE'],
+        durationDeltaMin: 0,
+      }),
+    ).toEqual([
+      'Coworker has expressed interest in exchanging',
+      'Matches your preferred hours',
+      'Same scheduled duration',
+      'Both schedules are compatible',
+    ]);
   });
 
-  it('names whole and fractional hour differences in both directions', () => {
-    expect(tradeReasonLabels({ ...base, hoursDeltaMin: 120 })).toEqual(['2 h more for you']);
-    expect(tradeReasonLabels({ ...base, hoursDeltaMin: -90 })).toEqual(['1.5 h fewer for you']);
+  it('words duration differences as scheduled time, never pay', () => {
+    expect(tradeReasonLabels({ reasons: ['SCHEDULES_COMPATIBLE'], durationDeltaMin: 90 })).toEqual([
+      '1.5 h longer than your shift',
+      'Both schedules are compatible',
+    ]);
+    expect(
+      tradeReasonLabels({ reasons: ['SCHEDULES_COMPATIBLE'], durationDeltaMin: -120 })[0],
+    ).toBe('2 h shorter than your shift');
   });
 
-  it('adds same day and preference labels after the hours label', () => {
-    expect(tradeReasonLabels({ ...base, sameDay: true, myPreference: 'PREFERRED' })).toEqual([
-      'Same scheduled hours',
-      'Same day',
-      'Fits your preferred times',
-    ]);
-    expect(tradeReasonLabels({ ...base, myPreference: 'AVOID' })).toEqual([
-      'Same scheduled hours',
-      'In a time you prefer to avoid',
-    ]);
+  it('puts the avoid warning last', () => {
+    expect(
+      tradeReasonLabels({
+        reasons: ['SCHEDULES_COMPATIBLE', 'AVOID_TIME'],
+        durationDeltaMin: 0,
+      }).at(-1),
+    ).toBe('In a time you prefer to avoid');
+  });
+
+  it('never uses the word "willing" or a money word', () => {
+    const all = tradeReasonLabels({ reasons: [...TRADE_REASON_CODES], durationDeltaMin: 30 }).join(
+      ' ',
+    );
+    expect(all).not.toMatch(/willing|pay|earn|wage|tip/i);
   });
 });
