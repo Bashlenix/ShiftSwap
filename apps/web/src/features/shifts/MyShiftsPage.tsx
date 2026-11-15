@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, CalendarCheck, Inbox, PlusCircle } from 'lucide-react';
-import type { OfferSummaryDto, ShiftDto } from '@shiftswap/shared';
+import type { OfferSummaryDto, ShiftDto, TradeDto } from '@shiftswap/shared';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Feedback } from '../../components/Feedback';
@@ -17,13 +17,28 @@ import { orgApi, useOrg } from '../org/useOrg';
 import { useOfferMutation } from '../org/useOfferMutation';
 import { useSkillNames } from '../org/useSkillNames';
 import { giveAwayView, takeView } from '../requests/request-copy';
-import { needsViewerAnswer } from '../trades/trade-copy';
+import { isCounterparty, needsViewerAnswer } from '../trades/trade-copy';
 import { ACTIVE_TRADE_STATUSES, activeTradeByShift, useMyTrades } from '../trades/useTrades';
 import { ChangeShiftDialog } from './ChangeShiftDialog';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TAP_LINK =
   'inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2';
+
+/**
+ * How the viewer can free a shift held by an active exchange, named after their own button in
+ * TradeActions: the initiator withdraws; the counterparty declines (PROPOSED) or withdraws their
+ * agreement (PENDING_MANAGER_APPROVAL).
+ */
+function exchangeHoldText(trade: TradeDto | undefined, membershipId: string): string {
+  const step =
+    trade && isCounterparty(trade, membershipId)
+      ? trade.status === 'PROPOSED'
+        ? 'decline the request'
+        : 'withdraw your agreement'
+      : 'withdraw the request';
+  return `Still your shift until a manager approves the exchange. To choose something else, ${step} first.`;
+}
 
 /** A pending request on a shift: what it is, plus the reminder that the shift is still theirs. */
 function Pending({ label, children }: { label: string; children: ReactNode }) {
@@ -185,8 +200,10 @@ export function MyShiftsPage() {
                 </div>
                 {tradeId && (
                   <Pending label="In an exchange request">
-                    Still your shift until a manager approves the exchange. To choose something
-                    else, withdraw the request first.
+                    {exchangeHoldText(
+                      trades.data?.find((t) => t.id === tradeId),
+                      org.membershipId,
+                    )}
                   </Pending>
                 )}
                 {!tradeId && requestPending && (

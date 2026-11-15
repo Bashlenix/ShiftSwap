@@ -17,7 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useCallback, useRef } from 'react';
-import { NavLink, Outlet, Link, useParams } from 'react-router';
+import { Outlet, Link, useLocation, useParams } from 'react-router';
 import { Wordmark } from '../../components/Brand';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -66,9 +66,23 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   badge?: number;
+  /** Other path prefixes whose pages belong to this item (e.g. an exchange under Requests). */
+  alsoCurrentFor?: string[];
+}
+
+const isUnder = (pathname: string, prefix: string) =>
+  pathname === prefix || pathname.startsWith(`${prefix}/`);
+
+/**
+ * Same rule as NavLink (the path or anything below it), plus `alsoCurrentFor`. NavLink cannot
+ * take a custom match, so the item is a plain Link that sets `aria-current` itself.
+ */
+function isCurrent(item: NavItem, pathname: string): boolean {
+  return [item.to, ...(item.alsoCurrentFor ?? [])].some((p) => isUnder(pathname, p));
 }
 
 function NavGroup({ id, label, items }: { id: string; label: string; items: NavItem[] }) {
+  const { pathname } = useLocation();
   return (
     <div className="flex flex-1 shrink-0 lg:flex-none lg:flex-col lg:gap-1">
       <p
@@ -78,40 +92,44 @@ function NavGroup({ id, label, items }: { id: string; label: string; items: NavI
         {label}
       </p>
       <ul aria-labelledby={id} className="flex flex-1 lg:flex-col lg:gap-1">
-        {items.map(({ to, label: text, icon: Icon, badge }) => (
-          <li key={to} className="flex flex-1">
-            <NavLink to={to} className={navClass}>
-              {({ isActive }) => (
-                <>
-                  <span
-                    className={cn(
-                      'grid h-7 w-12 place-items-center rounded-full motion-safe:transition-colors lg:h-auto lg:w-auto',
-                      // Filled like the primary button: the current tab is clear without relying on text shade.
-                      isActive && 'bg-brand text-on-brand lg:bg-transparent lg:text-fg',
-                    )}
-                  >
-                    <Icon aria-hidden="true" className="size-5 shrink-0 lg:size-4" />
-                  </span>
-                  <span>
-                    {text}
-                    {badge !== undefined && (badge > 0 ? ' ' : '')}
-                    {badge !== undefined && (
-                      <span
-                        aria-live="polite"
-                        className={cn(
-                          badge > 0 &&
-                            'absolute top-1 left-1/2 ml-1.5 rounded-full bg-accent px-1.5 text-[0.65rem] leading-4 font-semibold text-on-brand lg:static lg:ml-0 lg:text-xs lg:leading-5',
-                        )}
-                      >
-                        {badge > 0 ? `(${badge})` : ''}
-                      </span>
-                    )}
-                  </span>
-                </>
-              )}
-            </NavLink>
-          </li>
-        ))}
+        {items.map((item) => {
+          const { to, label: text, icon: Icon, badge } = item;
+          const isActive = isCurrent(item, pathname);
+          return (
+            <li key={to} className="flex flex-1">
+              <Link
+                to={to}
+                aria-current={isActive ? 'page' : undefined}
+                className={navClass({ isActive })}
+              >
+                <span
+                  className={cn(
+                    'grid h-7 w-12 place-items-center rounded-full motion-safe:transition-colors lg:h-auto lg:w-auto',
+                    // Filled like the primary button: the current tab is clear without relying on text shade.
+                    isActive && 'bg-brand text-on-brand lg:bg-transparent lg:text-fg',
+                  )}
+                >
+                  <Icon aria-hidden="true" className="size-5 shrink-0 lg:size-4" />
+                </span>
+                <span>
+                  {text}
+                  {badge !== undefined && (badge > 0 ? ' ' : '')}
+                  {badge !== undefined && (
+                    <span
+                      aria-live="polite"
+                      className={cn(
+                        badge > 0 &&
+                          'absolute top-1 left-1/2 ml-1.5 rounded-full bg-accent px-1.5 text-[0.65rem] leading-4 font-semibold text-on-brand lg:static lg:ml-0 lg:text-xs lg:leading-5',
+                      )}
+                    >
+                      {badge > 0 ? `(${badge})` : ''}
+                    </span>
+                  )}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -187,7 +205,13 @@ export function OrgLayout() {
   const myWork: NavItem[] = [
     { to: `${base}/me/shifts`, label: 'My shifts', icon: CalendarCheck },
     { to: `${base}/offers`, label: 'Extra shifts', icon: CalendarPlus },
-    { to: `${base}/me/requests`, label: 'Requests', icon: Inbox },
+    {
+      to: `${base}/me/requests`,
+      label: 'Requests',
+      icon: Inbox,
+      // An exchange's detail page is a request too.
+      alsoCurrentFor: [`${base}/me/trades`],
+    },
     { to: `${base}/me/availability`, label: 'Availability', icon: Clock },
     { to: `${base}/notifications`, label: 'Notifications', icon: Bell, badge: unread },
   ];
@@ -217,15 +241,21 @@ export function OrgLayout() {
                 <span className="sr-only sm:not-sr-only">Switch organisation</span>
               </Link>
             </div>
-            <div className="ml-auto flex items-center">
-              <span className="hidden max-w-56 truncate px-2 text-sm text-muted md:inline">
-                Signed in as <span className="font-medium text-fg">{data.user.name}</span>
+            <div className="ml-auto flex min-w-0 items-center">
+              {/* The name shows at every width (truncated on phones); the prefix only from md. */}
+              <span className="max-w-24 min-w-0 truncate px-1 text-sm text-muted sm:max-w-40 md:max-w-56 md:px-2">
+                <span className="sr-only md:not-sr-only">Signed in as </span>
+                <span className="font-medium text-fg">{data.user.name}</span>
               </span>
-              <Link to="/account" className={cn(headerLink, 'min-w-11 justify-center')}>
+              <Link to="/account" className={cn(headerLink, 'min-w-11 shrink-0 justify-center')}>
                 <UserRound aria-hidden="true" className="size-5 shrink-0 sm:size-4" />
                 <span className="sr-only sm:not-sr-only">Account</span>
               </Link>
-              <Button variant="ghost" className="min-w-11 px-3" onClick={() => void logOut()}>
+              <Button
+                variant="ghost"
+                className="min-w-11 shrink-0 px-3"
+                onClick={() => void logOut()}
+              >
                 <LogOut aria-hidden="true" className="size-5 sm:size-4" />
                 <span className="sr-only sm:not-sr-only">Log out</span>
               </Button>

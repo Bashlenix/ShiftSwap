@@ -379,12 +379,39 @@ describe('MyShiftsPage', () => {
       const link = await screen.findByRole('link', { name: 'View exchange request' });
       expect(link).toHaveAttribute('href', '/orgs/org-1/me/trades/t7');
       expect(screen.getByText('In an exchange request')).toBeVisible();
+      // A colleague proposed to me: I cannot withdraw, only decline.
       expect(
         screen.getByText(
-          'Still your shift until a manager approves the exchange. To choose something else, withdraw the request first.',
+          'Still your shift until a manager approves the exchange. To choose something else, decline the request first.',
         ),
       ).toBeVisible();
       expect(screen.queryByRole('button', { name: CHANGE })).not.toBeInTheDocument();
+    });
+
+    it('tells the initiator to withdraw the request', async () => {
+      const t = trade({ initiatorShift: tradeShift('s1', 48) });
+      setup([shift('s1', 48)], [], [t]);
+      renderWithOrg(<MyShiftsPage />);
+      expect(
+        await screen.findByText(
+          'Still your shift until a manager approves the exchange. To choose something else, withdraw the request first.',
+        ),
+      ).toBeVisible();
+    });
+
+    it('tells a counterparty who already agreed to withdraw their agreement', async () => {
+      const t = incoming({
+        status: 'PENDING_MANAGER_APPROVAL',
+        counterpartyConsentedAt: hours(-1),
+        counterpartyShift: tradeShift('s1', 48),
+      });
+      setup([shift('s1', 48)], [], [t]);
+      renderWithOrg(<MyShiftsPage />);
+      expect(
+        await screen.findByText(
+          'Still your shift until a manager approves the exchange. To choose something else, withdraw your agreement first.',
+        ),
+      ).toBeVisible();
     });
 
     it('keeps a shift I proposed to exchange locked while another stays changeable', async () => {

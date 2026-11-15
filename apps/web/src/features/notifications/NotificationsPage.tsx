@@ -23,7 +23,7 @@ const LABELS: [suffix: string, label: string][] = [
   ['/offers', 'Find extra shifts'],
   ['/me/shifts', 'My shifts'],
   ['/review', 'Offer review'],
-  ['/me/trades', 'My requests'],
+  ['/me/requests', 'My requests'],
 ];
 
 /** Same target as the email deep link; none when that is this page itself. */

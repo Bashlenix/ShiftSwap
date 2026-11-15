@@ -40,6 +40,7 @@ function renderAt(path: string) {
         children: [
           { path: 'me/shifts', element: <Probe /> },
           { path: 'offers', element: <p>offers page</p> },
+          { path: 'me/trades/:tradeId', element: <p>exchange page</p> },
         ],
       },
     ],
@@ -103,6 +104,34 @@ describe('OrgLayout', () => {
       'href',
       '/account',
     );
+  });
+
+  it('keeps the name out of width-hidden elements so phones and screen readers get it', async () => {
+    apiFetch.mockResolvedValue(me);
+    renderAt('/orgs/o1/me/shifts');
+    const header = await screen.findByRole('banner');
+    const name = within(header).getByText('Anna');
+    // jsdom applies no CSS, so check the classes: no ancestor is hidden at the base breakpoint.
+    expect(name.closest('.hidden')).toBeNull();
+    expect(name.closest('.sr-only')).toBeNull();
+    // The prefix is only visually hidden below md; screen readers still read "Signed in as".
+    expect(within(header).getByText(/Signed in as/)).toHaveClass('sr-only', 'md:not-sr-only');
+  });
+
+  it('marks Requests as the current page on an exchange detail page', async () => {
+    apiFetch.mockResolvedValue(me);
+    renderAt('/orgs/o1/me/trades/t1');
+    await screen.findByText('exchange page');
+    expect(screen.getByRole('link', { name: 'Requests' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'My shifts' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('marks only the current nav item', async () => {
+    apiFetch.mockResolvedValue(me);
+    renderAt('/orgs/o1/me/shifts');
+    await screen.findByText('tz Europe/Berlin');
+    expect(screen.getByRole('link', { name: 'My shifts' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Requests' })).not.toHaveAttribute('aria-current');
   });
 
   it('shows the unread count in the Notifications link', async () => {

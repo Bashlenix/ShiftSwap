@@ -231,7 +231,7 @@ function ShiftForm({
 
   return (
     <DialogContent
-      className="max-h-[90vh] max-w-lg overflow-y-auto"
+      className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
       onCloseAutoFocus={(e) => {
         e.preventDefault();
         onAfterClose?.();

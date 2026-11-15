@@ -94,7 +94,8 @@ export function notificationPath(
   const base = `/orgs/${orgId}`;
   if (n.type.startsWith('TRADE_')) {
     if (n.payload?.role === 'manager') return `${base}/review`;
-    return n.payload?.tradeId ? `${base}/me/trades/${n.payload.tradeId}` : `${base}/me/trades`;
+    // Without a trade id: the request list (`/me/trades` only redirects there now).
+    return n.payload?.tradeId ? `${base}/me/trades/${n.payload.tradeId}` : `${base}/me/requests`;
   }
   if (n.payload?.role === 'manager')
     return n.payload.offerId ? `${base}/review/${n.payload.offerId}` : `${base}/review`;
@@ -108,7 +109,10 @@ export function notificationPath(
     case 'OFFER_EXPIRED':
     case 'ACCEPTANCE_RECEIVED':
     case 'OPEN_SHIFT_FILLED':
-      return `${base}/me/shifts`;
+      // `selected` now works a new shift: it is on My shifts. Everyone else (the give-away's
+      // owner, a candidate who was not chosen or whose request was rejected) follows the outcome
+      // on My requests; My shifts shows only the shifts a person holds, not request status.
+      return n.payload?.role === 'selected' ? `${base}/me/shifts` : `${base}/me/requests`;
     default:
       return `${base}/notifications`;
   }
