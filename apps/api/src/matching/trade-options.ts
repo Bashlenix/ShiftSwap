@@ -31,6 +31,8 @@ export function selectTradeOptions(
   tz: string,
 ): { candidate: TradeOptionCandidate; score: TradeScore }[] {
   if (!me) return [];
+  // The caller's own preference for the shift they give up: the same for every candidate.
+  const myOutgoing = me.preference;
   const eligible = candidates.flatMap((candidate) => {
     const { owner, shift } = candidate;
     if (!owner) return [];
@@ -45,7 +47,7 @@ export function selectTradeOptions(
         incoming: { id: shift.id, startAt: shift.startAt, endAt: shift.endAt },
         mine: {
           incoming: preferenceForShift(me.preferences, shift, tz),
-          outgoing: preferenceForShift(me.preferences, mine, tz),
+          outgoing: myOutgoing,
         },
         theirs: {
           incoming: owner.preference,

@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ErrorCode } from '@shiftswap/shared';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
@@ -236,11 +237,44 @@ describe('ExchangePicker', () => {
     const err = new ApiError(503, { error: { code: 'SERVICE_UNAVAILABLE', message: 'x' } });
     apiFetch.mockRejectedValue(err);
     open();
-    expect(errorMessage(err, { context: 'trade' })).toBe('The server is busy. Please try again.');
+    expect(errorMessage(err)).toBe('The server is busy. Please try again.');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /^The server is busy\. Please try again\.$/,
     );
     expect(screen.getAllByRole('button', { name: REFRESH })).toHaveLength(1);
+  });
+
+  it.each<[ErrorCode, string]>([
+    [
+      'TRADE_CONFLICT',
+      "This shift is already in a give-away or exchange request, so it can't be exchanged right now.",
+    ],
+    ['TRADE_EXPIRED', 'This shift starts too soon to be exchanged.'],
+  ])('words a %s load error as a list problem, with one Refresh', async (code, copy) => {
+    apiFetch.mockRejectedValue(new ApiError(409, { error: { code, message: 'x' } }));
+    open();
+    expect(await screen.findByRole('alert')).toHaveTextContent(copy);
+    expect(screen.queryByText(/Nothing was swapped/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: REFRESH })).toHaveLength(1);
+  });
+
+  it('does not retry a 4xx load', async () => {
+    apiFetch.mockRejectedValue(
+      new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } }),
+    );
+    open();
+    await screen.findByRole('alert');
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [503, 'SERVICE_UNAVAILABLE'],
+    [429, 'RATE_LIMITED'],
+  ] as const)('retries a %s load before showing the error', async (status, code) => {
+    apiFetch.mockRejectedValue(new ApiError(status, { error: { code, message: 'x' } }));
+    open();
+    await screen.findByRole('alert');
+    expect(apiFetch.mock.calls.length).toBeGreaterThan(1);
   });
 
   it('shows one Refresh when a stale pick meets an empty list, and none twice on a load error', async () => {

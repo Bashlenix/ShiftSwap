@@ -177,7 +177,9 @@ export function ExchangePicker({
     >
       <Feedback error={error} collapse />
       {options.isPending && <p className="text-muted">Loading…</p>}
-      {options.isError && <p role="alert">{errorMessage(options.error, { context: 'trade' })}</p>}
+      {options.isError && (
+        <p role="alert">{errorMessage(options.error, { context: 'trade-options' })}</p>
+      )}
       {/* One Refresh at a time: the empty state carries its own. */}
       {!empty && (error || options.isError) && refresh}
       {empty && (

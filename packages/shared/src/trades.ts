@@ -140,14 +140,16 @@ export function tradeReasonLabels(
   for (const code of TRADE_REASON_CODES) {
     if (code === 'SAME_DURATION') {
       if (o.durationDeltaMin === 0) {
-        if (o.reasons.includes(code)) out.push('Same scheduled duration');
+        out.push('Same scheduled duration');
       } else {
-        const h = Math.abs(o.durationDeltaMin) / 60;
-        const n = Number.isInteger(h) ? `${h}` : h.toFixed(1);
+        const abs = Math.round(Math.abs(o.durationDeltaMin));
+        const h = Math.floor(abs / 60);
+        const m = abs % 60;
+        const span = [h > 0 ? `${h} h` : '', m > 0 ? `${m} min` : ''].filter(Boolean).join(' ');
         out.push(
           o.durationDeltaMin > 0
-            ? `${n} h longer than your shift`
-            : `${n} h shorter than your shift`,
+            ? `${span} longer than your shift`
+            : `${span} shorter than your shift`,
         );
       }
     } else if (o.reasons.includes(code)) out.push(REASON_LABELS[code]);

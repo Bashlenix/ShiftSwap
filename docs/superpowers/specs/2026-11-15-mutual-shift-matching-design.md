@@ -44,8 +44,10 @@ manager approval).
 
 ## Design
 
-- **Schema:** `Shift.openToExchange Boolean @default(false)` + migration. The owner toggles it;
-  it is cleared when the shift changes owner.
+- **Schema:** `Shift.exchangeOpenByMembershipId` (nullable FK to `memberships`) + migration,
+  instead of a plain boolean. The owner toggles it; it stores who opted in and counts only while
+  that member owns the shift. It is never cleared, so it revives if the shift returns to them
+  (A → B → A) and survives a manager moving the shift's time.
 - **Scoring (`matching/trade-score.ts`, pure):** 0–100.
   - Mutual preference, 50: each side up to 25 — their preference for the incoming shift plus
     whether it improves on the outgoing one.

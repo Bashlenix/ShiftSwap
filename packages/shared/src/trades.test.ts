@@ -49,12 +49,20 @@ describe('tradeReasonLabels', () => {
 
   it('words duration differences as scheduled time, never pay', () => {
     expect(tradeReasonLabels({ reasons: ['SCHEDULES_COMPATIBLE'], durationDeltaMin: 90 })).toEqual([
-      '1.5 h longer than your shift',
+      '1 h 30 min longer than your shift',
       'Both schedules are compatible',
     ]);
-    expect(
-      tradeReasonLabels({ reasons: ['SCHEDULES_COMPATIBLE'], durationDeltaMin: -120 })[0],
-    ).toBe('2 h shorter than your shift');
+    const first = (durationDeltaMin: number) =>
+      tradeReasonLabels({ reasons: ['SCHEDULES_COMPATIBLE'], durationDeltaMin })[0];
+    expect(first(45)).toBe('45 min longer than your shift');
+    expect(first(2)).toBe('2 min longer than your shift');
+    expect(first(120)).toBe('2 h longer than your shift');
+    expect(first(-180)).toBe('3 h shorter than your shift');
+    expect(first(-120)).toBe('2 h shorter than your shift');
+    expect(first(0)).toBe('Same scheduled duration');
+    expect(tradeReasonLabels({ reasons: [], durationDeltaMin: 0 })).toEqual([
+      'Same scheduled duration',
+    ]);
   });
 
   it('puts the avoid warning last', () => {

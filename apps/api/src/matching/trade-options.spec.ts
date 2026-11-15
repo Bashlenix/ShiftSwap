@@ -233,6 +233,8 @@ describe('selectTradeOptions', () => {
     const theirShift = sh('x', '2026-11-11T12:00', '2026-11-11T16:00'); // Wed, 4 h
     const meCtx: LoadedCandidate = {
       ...me(),
+      // The loader derives `preference` (my shift) from `preferences`; keep them in agreement.
+      preference: 'AVOID',
       preferences: [
         { weekday: 1, slot: 'MORNING', value: 'AVOID' },
         { weekday: 2, slot: 'AFTERNOON', value: 'PREFERRED' },

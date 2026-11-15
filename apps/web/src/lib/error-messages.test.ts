@@ -137,6 +137,22 @@ describe('errorMessage', () => {
     );
   });
 
+  it('words TRADE_CONFLICT and TRADE_EXPIRED as list problems in the trade-options context', () => {
+    const conflict = new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } });
+    const expired = new ApiError(409, { error: { code: 'TRADE_EXPIRED', message: 'x' } });
+    expect(errorMessage(conflict, { context: 'trade-options' })).toBe(
+      "This shift is already in a give-away or exchange request, so it can't be exchanged right now.",
+    );
+    expect(errorMessage(expired, { context: 'trade-options' })).toBe(
+      'This shift starts too soon to be exchanged.',
+    );
+  });
+
+  it('keeps the default copy for other codes in the trade-options context', () => {
+    const err = new ApiError(503, { error: { code: 'SERVICE_UNAVAILABLE', message: 'x' } });
+    expect(errorMessage(err, { context: 'trade-options' })).toBe(errorMessage(err));
+  });
+
   it('turns rule codes into plain English', () => {
     expect(ruleLabels(['OVERLAP', 'DAILY_LIMIT'])).toBe(
       'Overlaps another shift, Over the daily hour limit',

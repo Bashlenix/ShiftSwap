@@ -20,11 +20,13 @@ const OWN_RULE_SENTENCES: Record<RuleCode, string> = {
  * colleague), so INELIGIBLE names them instead of saying "You". `context` words
  * INVALID_TRANSITION for the Members screen / assigning a shift / a trade (default and `offer`:
  * the offer copy), and TRADE_CONFLICT for an offer write (the shift is held by an exchange).
+ * `trade-options` is the exchange suggestions list: nothing was sent, so TRADE_CONFLICT and
+ * TRADE_EXPIRED describe the shift, not a failed write.
  * `parties` names both people of a trade so a manager sees whose rules failed.
  */
 export interface ErrorMessageOptions {
   candidate?: string;
-  context?: 'member' | 'shift-assign' | 'trade' | 'offer';
+  context?: 'member' | 'shift-assign' | 'trade' | 'offer' | 'trade-options';
   parties?: { initiator: string; counterparty: string };
 }
 
@@ -54,6 +56,8 @@ export function errorMessage(err: unknown, opts: ErrorMessageOptions = {}): stri
     case 'VERSION_CONFLICT':
       return 'This was changed by someone else. The page has been refreshed.';
     case 'TRADE_CONFLICT':
+      if (opts.context === 'trade-options')
+        return "This shift is already in a give-away or exchange request, so it can't be exchanged right now.";
       if (opts.context === 'offer')
         return 'This shift is in an exchange request. Withdraw or finish that request first.';
       return 'This exchange changed or is no longer available. The page has been refreshed. Nothing was swapped.';
@@ -68,6 +72,7 @@ export function errorMessage(err: unknown, opts: ErrorMessageOptions = {}): stri
       return [base, ...sides, 'Nothing was swapped.'].join(' ');
     }
     case 'TRADE_EXPIRED':
+      if (opts.context === 'trade-options') return 'This shift starts too soon to be exchanged.';
       return 'This exchange request has expired. Nothing was swapped.';
     case 'OFFER_ALREADY_OPEN':
       return 'This shift is already offered to your colleagues.';
