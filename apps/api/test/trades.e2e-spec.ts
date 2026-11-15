@@ -773,4 +773,102 @@ describe('trades API', () => {
       expect(accept.status).toBe(404);
     });
   });
+
+  describe('from a recommended option to a swap', () => {
+    /** Two fresh colleagues, so the only schedules involved are the two shifts below. */
+    const setup = async (tag: string) => {
+      const emp = (name: string) =>
+        makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', name, skillNames: ['BAR'] });
+      const nina = await emp(`Nina ${tag}`);
+      const olga = await emp(`Olga ${tag}`);
+      const day = (days: number) =>
+        DateTime.now()
+          .setZone(TZ)
+          .plus({ days })
+          .set({ hour: 10, minute: 0, second: 0, millisecond: 0 });
+      const slotAt = (days: number) => ({
+        startAt: day(days).toJSDate(),
+        endAt: day(days).plus({ hours: 4 }).toJSDate(),
+      });
+      const x = await makeShift(nina.membershipId, slotAt(2));
+      const y = await makeShift(olga.membershipId, slotAt(3));
+      // Opt-in adds a fixed bonus, so Olga's shift is the first option whatever else is in the org.
+      await ctx.prisma.shift.update({
+        where: { id: y },
+        data: { exchangeOpenByMembershipId: olga.membershipId },
+      });
+      const res = await api(app, nina.cookie).get(url(`/options?shiftId=${x}`));
+      expect(res.status).toBe(200);
+      const first = (res.body as { shift: { id: string }; matchType: string }[])[0];
+      expect(first).toMatchObject({ shift: { id: y }, matchType: 'MUTUAL_INTEREST' });
+      return { nina, olga, x, y, first, emp, slotAt };
+    };
+
+    it('propose from the first option -> accept -> approve swaps only at approval', async () => {
+      const { nina, olga, x, y, first, emp, slotAt } = await setup('flow');
+      const before = await assignments([x, y]);
+
+      const proposal = await propose(nina, x, first.shift.id);
+      expect(proposal.status).toBe(201);
+      expect(proposal.body.status).toBe('PROPOSED');
+      expect(await assignments([x, y])).toEqual(before);
+
+      const accepted = await api(app, olga.cookie)
+        .post(url(`/${proposal.body.id}/accept`))
+        .send({ version: proposal.body.version });
+      expect(accepted.status).toBe(200);
+      expect(accepted.body.status).toBe('PENDING_MANAGER_APPROVAL');
+      expect(await assignments([x, y])).toEqual(before);
+
+      const approved = await api(app, max.cookie)
+        .post(url(`/${proposal.body.id}/approve`))
+        .send({ version: accepted.body.version });
+      expect(approved.status).toBe(200);
+      expect(approved.body.status).toBe('APPROVED');
+      const [rx, ry] = await Promise.all(
+        [x, y].map((id) => ctx.prisma.shift.findUniqueOrThrow({ where: { id } })),
+      );
+      expect(rx.assignedMembershipId).toBe(olga.membershipId);
+      expect(ry.assignedMembershipId).toBe(nina.membershipId);
+
+      // Olga's opt-in does not travel with the shift: for Nina, its new owner, it is off.
+      const ninaShifts = await api(app, nina.cookie).get(
+        `/api/v1/orgs/${orgId}/shifts?mine=true&from=${new Date().toISOString()}&to=${new Date(Date.now() + 14 * 86_400_000).toISOString()}`,
+      );
+      expect(ninaShifts.status).toBe(200);
+      expect(
+        (ninaShifts.body as { id: string; openToExchange: boolean }[]).find((s) => s.id === y),
+      ).toMatchObject({ openToExchange: false });
+
+      // A third colleague asking for options: y is no longer a mutual-interest match (it was the
+      // only opted-in shift in the org, so no option at all carries the label).
+      const pia = await emp('Pia flow');
+      const z = await makeShift(pia.membershipId, slotAt(4));
+      const options = await api(app, pia.cookie).get(url(`/options?shiftId=${z}`));
+      expect(options.status).toBe(200);
+      const list = options.body as { shift: { id: string }; matchType: string }[];
+      expect(list.length).toBeGreaterThan(0);
+      expect(list.filter((o) => o.matchType === 'MUTUAL_INTEREST')).toEqual([]);
+    });
+
+    it('a recommended shift the coworker offers as give-away meanwhile -> 409 TRADE_CONFLICT, nothing changes', async () => {
+      const { nina, olga, x, y, first } = await setup('stale');
+      const before = await assignments([x, y]);
+      await ctx.prisma.offer.create({
+        data: {
+          organizationId: orgId,
+          shiftId: y,
+          kind: 'GIVE_AWAY',
+          originalOwnerMembershipId: olga.membershipId,
+          createdByMembershipId: olga.membershipId,
+          expiresAt: new Date(Date.now() + 24 * 3600_000),
+        },
+      });
+      const res = await propose(nina, x, first.shift.id);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('TRADE_CONFLICT');
+      expect(await assignments([x, y])).toEqual(before);
+      expect(await ctx.prisma.tradeRequest.count({ where: { initiatorShiftId: x } })).toBe(0);
+    });
+  });
 });

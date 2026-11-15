@@ -133,11 +133,11 @@ export function PreferenceGrid() {
         </div>
       )}
       {query.data && (
-        <div className="sm:rounded-card sm:border sm:border-slate-200 sm:bg-surface sm:px-4 sm:py-2 sm:shadow-soft">
+        <div className="sm:rounded-card sm:border sm:border-line sm:bg-surface sm:px-4 sm:py-2 sm:shadow-soft">
           <table className="w-full table-fixed border-collapse text-left text-xs tracking-tight">
             <caption className="sr-only">Weekly shift preferences</caption>
             <thead>
-              <tr className="border-b border-slate-300 bg-slate-50">
+              <tr className="border-b border-line bg-well">
                 <th scope="col" className="w-[70px] p-0">
                   <span className="sr-only">Day</span>
                 </th>
@@ -150,8 +150,8 @@ export function PreferenceGrid() {
             </thead>
             <tbody>
               {DAYS.map((day, weekday) => (
-                <tr key={day} className="border-b border-slate-200 align-top">
-                  <th scope="row" className="pt-3.5 pr-0.5 font-medium text-slate-900">
+                <tr key={day} className="border-b border-line align-top">
+                  <th scope="row" className="pt-3.5 pr-0.5 font-medium text-fg">
                     {day}
                   </th>
                   {PREFERENCE_SLOTS.map((slot) => (
@@ -161,7 +161,7 @@ export function PreferenceGrid() {
                         {CHOICES.map((c) => (
                           <label
                             key={c.value}
-                            className="flex min-h-11 cursor-pointer items-center gap-0.5 rounded-md hover:bg-indigo-50 has-[:checked]:text-brand-strong"
+                            className="flex min-h-11 cursor-pointer items-center gap-0.5 rounded-md hover:bg-accent-soft has-[:checked]:text-accent"
                           >
                             <input
                               type="radio"

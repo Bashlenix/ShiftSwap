@@ -15,7 +15,7 @@ export const TEST_ORG: OrgInfo = {
 
 export function renderWithOrg(ui: ReactElement, org: OrgInfo = TEST_ORG, route = '/') {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>

@@ -30,12 +30,18 @@ export function Feedback({
       className={cn('outline-none', collapse ? 'empty:-mt-4' : 'min-h-6')}
     >
       {error && (
-        <p role="alert" className="text-sm text-danger">
+        <p
+          role="alert"
+          className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
+        >
           {error}
         </p>
       )}
       {!error && notice && (
-        <p key={noticeKey} className="text-sm text-success">
+        <p
+          key={noticeKey}
+          className="rounded-2xl border border-success-line bg-success-soft px-4 py-3 text-sm text-success"
+        >
           {notice}
         </p>
       )}

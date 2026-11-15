@@ -67,7 +67,7 @@ export function OfferReviewDetail({ offerId }: { offerId: string }) {
         {o.acceptances.map((a) => (
           <li
             key={a.id}
-            className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-slate-200 bg-surface p-4 shadow-soft"
+            className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-line bg-surface p-4 shadow-soft"
           >
             <div className="flex flex-col gap-1">
               <span className="font-medium">{a.displayName}</span>
@@ -79,7 +79,7 @@ export function OfferReviewDetail({ offerId }: { offerId: string }) {
                     </span>
                   )}
                   {!a.recheck.eligible && (
-                    <span className="text-sm text-amber-900">
+                    <span className="text-sm text-warning">
                       {`Not eligible now: ${ruleLabels(a.recheck.failedRules)}`}
                     </span>
                   )}

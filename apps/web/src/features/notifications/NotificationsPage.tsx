@@ -20,10 +20,10 @@ interface Page {
 }
 
 const LABELS: [suffix: string, label: string][] = [
-  ['/offers', 'Open offers'],
+  ['/offers', 'Find extra shifts'],
   ['/me/shifts', 'My shifts'],
   ['/review', 'Offer review'],
-  ['/me/trades', 'My trades'],
+  ['/me/requests', 'My requests'],
 ];
 
 /** Same target as the email deep link; none when that is this page itself. */
@@ -31,7 +31,8 @@ function linkFor(n: NotificationDto, orgId: string): { to: string; label: string
   const to = notificationPath(orgId, n);
   const rest = to.slice(`/orgs/${orgId}`.length);
   // A link to one open offer opens just that offer.
-  if (rest.startsWith('/offers/')) return { to, label: 'View offer' };
+  if (rest.startsWith('/offers/')) return { to, label: 'View shift' };
+  if (rest.startsWith('/me/trades/')) return { to, label: 'View exchange request' };
   const hit = LABELS.find(([p]) => rest === p || rest.startsWith(`${p}/`));
   return hit ? { to, label: hit[1] } : null;
 }
@@ -134,15 +135,15 @@ export function NotificationsPage() {
                 // Focus lands here after "Mark as read" removes its button (never on body).
                 tabIndex={-1}
                 className={cn(
-                  'outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-card border p-4 shadow-soft',
+                  'outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-card border p-4 shadow-soft',
                   unread
-                    ? 'border-indigo-200 border-l-4 border-l-brand bg-indigo-50'
-                    : 'border-slate-200 bg-surface',
+                    ? 'border-accent-line border-l-4 border-l-accent bg-accent-soft'
+                    : 'border-line bg-surface',
                 )}
               >
                 <p className={unread ? 'font-semibold' : ''}>
                   {unread && (
-                    <span className="mr-2 rounded-full bg-brand px-2 py-0.5 text-xs font-medium text-white">
+                    <span className="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-on-brand">
                       New
                     </span>
                   )}
@@ -151,7 +152,7 @@ export function NotificationsPage() {
                 <p className="mt-1 flex flex-wrap gap-x-3 text-sm text-muted">
                   <span>{formatDateTime(n.createdAt, org.timezone)}</span>
                   {link && (
-                    <Link to={link.to} className="font-medium text-brand-strong underline">
+                    <Link to={link.to} className="font-medium text-accent underline">
                       {link.label}
                     </Link>
                   )}

@@ -1,26 +1,28 @@
 import { ArrowLeftRight } from 'lucide-react';
 import { cn } from '../lib/utils';
 
-/** The "ShiftSwap" wordmark. `inverted` is for use on the brand colour. */
+/** The "ShiftSwap" wordmark. `compact` keeps only the mark on phones (the name stays readable). */
 export function Wordmark({
-  inverted = false,
+  compact = false,
   className,
 }: {
-  inverted?: boolean;
+  compact?: boolean;
   className?: string;
 }) {
   return (
-    <span className={cn('inline-flex items-center gap-2 text-lg font-semibold', className)}>
+    <span
+      className={cn(
+        'inline-flex items-center gap-2.5 text-lg font-semibold tracking-tight',
+        className,
+      )}
+    >
       <span
         aria-hidden="true"
-        className={cn(
-          'grid size-8 place-items-center rounded-lg',
-          inverted ? 'bg-white text-brand' : 'bg-brand text-white',
-        )}
+        className="grid size-8 shrink-0 place-items-center rounded-[0.65rem] bg-brand text-on-brand"
       >
         <ArrowLeftRight className="size-4" />
       </span>
-      ShiftSwap
+      <span className={cn(compact && 'sr-only sm:not-sr-only')}>ShiftSwap</span>
     </span>
   );
 }

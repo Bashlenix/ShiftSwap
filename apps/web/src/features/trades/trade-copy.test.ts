@@ -1,6 +1,12 @@
 import { TRADE_STATUSES } from '@shiftswap/shared';
 import { describe, expect, it } from 'vitest';
-import { statusSentence, TRADE_BADGES } from './trade-copy';
+import {
+  canTryAgain,
+  needsViewerAnswer,
+  statusSentence,
+  tradeResponsibility,
+  TRADE_BADGES,
+} from './trade-copy';
 import { hours, incoming, trade } from './test-fixtures';
 
 describe('trade copy', () => {
@@ -65,5 +71,53 @@ describe('trade copy', () => {
   it.each([null, 'DECLINED'] as const)('invalidated with reason %s uses neutral copy', (reason) => {
     const s = statusSentence(trade({ status: 'INVALIDATED', resolutionReason: reason }), 'mem-1');
     expect(s).toMatch(/^This exchange was closed\. Nothing was swapped/);
+  });
+
+  describe('responsibility', () => {
+    it.each([
+      [trade(), 'You are still assigned to your own shift.'],
+      [trade({ status: 'PENDING_MANAGER_APPROVAL' }), 'You are still assigned to your own shift.'],
+      [trade({ status: 'APPROVED' }), 'You now work the shift you received.'],
+      [trade({ status: 'DECLINED' }), 'Your own shift stayed with you.'],
+      [trade({ status: 'EXPIRED' }), 'Your own shift stayed with you.'],
+      [trade({ status: 'INVALIDATED' }), 'Check My shifts for your current schedule.'],
+    ])('line %#', (t, line) => {
+      expect(tradeResponsibility(t, 'mem-1')).toBe(line);
+    });
+
+    it('never claims a swap before a manager approved', () => {
+      for (const status of TRADE_STATUSES.filter((s) => s !== 'APPROVED'))
+        expect(tradeResponsibility(trade({ status }), 'mem-1') ?? '').not.toMatch(/now work/);
+    });
+
+    it('says nothing to a manager who is not part of the trade', () => {
+      expect(tradeResponsibility(trade(), 'mem-9')).toBeNull();
+    });
+  });
+
+  it('only the colleague who was asked has to answer a proposed trade', () => {
+    expect(needsViewerAnswer(incoming(), 'mem-1')).toBe(true);
+    expect(needsViewerAnswer(trade(), 'mem-1')).toBe(false);
+    expect(needsViewerAnswer(incoming({ status: 'PENDING_MANAGER_APPROVAL' }), 'mem-1')).toBe(
+      false,
+    );
+  });
+
+  it('suggests another try only to the initiator of a failed trade on a future shift', () => {
+    expect(canTryAgain(trade({ status: 'DECLINED' }), 'mem-1')).toBe(true);
+    expect(canTryAgain(trade({ status: 'EXPIRED' }), 'mem-1')).toBe(true);
+    expect(canTryAgain(trade({ status: 'CANCELLED' }), 'mem-1')).toBe(false);
+    expect(canTryAgain(trade({ status: 'APPROVED' }), 'mem-1')).toBe(false);
+    expect(canTryAgain(trade(), 'mem-1')).toBe(false);
+    expect(canTryAgain(incoming({ status: 'DECLINED' }), 'mem-1')).toBe(false);
+    expect(
+      canTryAgain(
+        trade({
+          status: 'DECLINED',
+          initiatorShift: { ...trade().initiatorShift, startAt: hours(-2) },
+        }),
+        'mem-1',
+      ),
+    ).toBe(false);
   });
 });

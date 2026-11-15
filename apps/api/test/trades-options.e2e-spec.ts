@@ -81,6 +81,20 @@ describe('trade options and manager review', () => {
     let benSame: string;
     let evaLonger: string;
     const excluded: Record<string, string> = {};
+    // Shifts a test adds on top of the fixtures; retired afterwards so they cannot crowd the
+    // 8-option limit of later tests.
+    const scratch: string[] = [];
+    const scratchShift = async (...args: Parameters<typeof makeShift>) => {
+      const id = await makeShift(...args);
+      scratch.push(id);
+      return id;
+    };
+    afterEach(async () => {
+      await ctx.prisma.shift.updateMany({
+        where: { id: { in: scratch.splice(0) } },
+        data: { deletedAt: new Date() },
+      });
+    });
 
     beforeAll(async () => {
       // Anna gives a 4 h shift on day 3. Ben has the same hours, Eva 2 h more.
@@ -140,18 +154,100 @@ describe('trade options and manager review', () => {
       });
     });
 
-    it('returns eligible colleague shifts, smaller hour difference first', async () => {
-      const res = await options(anna, mine);
+    it('returns eligible colleague shifts ranked by mutual score', async () => {
+      // Isolated pair: Bea gives a slot; Paul PREFERS it and Bea PREFERS his shift; Cara's shift is
+      // closer in time (so the tie-break favours her) but she AVOIDS Bea's slot: only score puts Paul first.
+      const emp = (name: string) =>
+        makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', name, skillNames: ['BAR'] });
+      const [bea, paul, cara] = [await emp('Bea'), await emp('Paul'), await emp('Cara')];
+      // 08:00-12:00 touches only the MORNING slot; preferences are stored per shift's weekday.
+      const mineS = slot(3, 4, 8);
+      const paulS = slot(5, 4, 8);
+      const caraS = slot(4, 4, 8);
+      const weekday = (w: { startAt: Date }) =>
+        DateTime.fromJSDate(w.startAt).setZone(TZ).weekday - 1;
+      const pref = (m: Member, w: { startAt: Date }, value: 'PREFERRED' | 'AVOID') =>
+        ctx.prisma.preference.create({
+          data: {
+            organizationId: orgId,
+            membershipId: m.membershipId,
+            weekday: weekday(w),
+            slot: 'MORNING',
+            value,
+          },
+        });
+      const beaShift = await scratchShift(bea.membershipId, mineS);
+      const paulShift = await scratchShift(paul.membershipId, paulS);
+      const caraShift = await scratchShift(cara.membershipId, caraS);
+      await pref(bea, paulS, 'PREFERRED');
+      await pref(paul, mineS, 'PREFERRED');
+      await pref(cara, mineS, 'AVOID');
+
+      const res = await options(bea, beaShift);
       expect(res.status).toBe(200);
       const body = res.body as TradeOptionDto[];
-      expect(ids(body)).toEqual([benSame, evaLonger]);
-      expect(body[0]).toMatchObject({
-        ownerMembershipId: ben.membershipId,
-        ownerName: 'Ben',
-        reasons: { hoursDeltaMin: 0, sameDay: false, myPreference: 'NEUTRAL' },
+      const ours = body.filter((o) => [paulShift, caraShift].includes(o.shift.id));
+      expect(ids(ours)).toEqual([paulShift, caraShift]);
+      expect(ours[0]).toMatchObject({
+        ownerMembershipId: paul.membershipId,
+        ownerName: 'Paul',
+        matchType: 'POTENTIAL',
+        durationDeltaMin: 0,
       });
-      expect(body[1].reasons.hoursDeltaMin).toBe(120);
-      expect(body[1].shift.requiredSkillIds).toEqual([barSkillId]);
+      expect(ours[0].reasons).toEqual(
+        expect.arrayContaining(['PREFERRED_TIME', 'SAME_DURATION', 'SCHEDULES_COMPATIBLE']),
+      );
+      expect(ours[1].reasons).not.toContain('PREFERRED_TIME');
+      // Ben (neutral, same hours) and Eva (+2 h) from the shared fixtures are present, too.
+      expect(ids(body)).toEqual(expect.arrayContaining([benSame, evaLonger]));
+      expect(body.find((o) => o.shift.id === evaLonger)?.durationDeltaMin).toBe(120);
+      expect(body.find((o) => o.shift.id === benSame)?.shift.requiredSkillIds).toEqual([
+        barSkillId,
+      ]);
+    });
+
+    it('labels an opted-in shift MUTUAL_INTEREST with COWORKER_INTERESTED, others POTENTIAL', async () => {
+      const opted = await scratchShift(eva.membershipId, slot(7, 4, 10));
+      await ctx.prisma.shift.update({
+        where: { id: opted },
+        data: { exchangeOpenByMembershipId: eva.membershipId },
+      });
+      const body = (await options(anna, mine)).body as TradeOptionDto[];
+      const hit = body.find((o) => o.shift.id === opted)!;
+      expect(hit.matchType).toBe('MUTUAL_INTEREST');
+      expect(hit.reasons).toContain('COWORKER_INTERESTED');
+      const plain = body.find((o) => o.shift.id === benSame)!;
+      expect(plain.matchType).toBe('POTENTIAL');
+      expect(plain.reasons).not.toContain('COWORKER_INTERESTED');
+      expect(body.filter((o) => o.matchType === 'MUTUAL_INTEREST').map((o) => o.shift.id)).toEqual([
+        opted,
+      ]);
+    });
+
+    it('opt-in by a previous owner does not count after reassignment', async () => {
+      const moved = await scratchShift(eva.membershipId, slot(8, 4, 10));
+      await ctx.prisma.shift.update({
+        where: { id: moved },
+        data: { exchangeOpenByMembershipId: eva.membershipId },
+      });
+      // Reassigned without clearing the marker: it still names Eva, but Ben owns the shift now.
+      await ctx.prisma.shift.update({
+        where: { id: moved },
+        data: { assignedMembershipId: ben.membershipId },
+      });
+      const hit = ((await options(anna, mine)).body as TradeOptionDto[]).find(
+        (o) => o.shift.id === moved,
+      )!;
+      expect(hit.ownerMembershipId).toBe(ben.membershipId);
+      expect(hit.matchType).toBe('POTENTIAL');
+      expect(hit.reasons).not.toContain('COWORKER_INTERESTED');
+    });
+
+    it('two identical requests return the same order', async () => {
+      const first = await options(anna, mine);
+      const second = await options(anna, mine);
+      expect(ids(second.body)).toEqual(ids(first.body));
+      expect(ids(first.body).length).toBeGreaterThan(1);
     });
 
     it('excludes ineligible, offered, in-trade, deactivated, unassigned, deleted, out-of-window and org-B shifts', async () => {
@@ -159,8 +255,8 @@ describe('trade options and manager review', () => {
       for (const id of [...Object.values(excluded), bShiftId]) expect(got).not.toContain(id);
     });
 
-    it('leaks nothing beyond the TradeOptionDto keys (no pay, hours balance, their preference)', async () => {
-      // Ben stores a preference and a weekly limit; none of it may appear.
+    it('leaks nothing beyond the TradeOptionDto keys', async () => {
+      // Ben stores a preference, an unavailability and a weekly limit; none of it may appear.
       await ctx.prisma.preference.create({
         data: {
           organizationId: orgId,
@@ -173,30 +269,33 @@ describe('trade options and manager review', () => {
       await ctx.prisma.unavailability.create({
         data: { organizationId: orgId, membershipId: ben.membershipId, ...slot(20) },
       });
+      await ctx.prisma.shift.update({
+        where: { id: benSame },
+        data: { notes: 'secret-note' },
+      });
       const res = await options(anna, mine);
       expect(res.status).toBe(200);
-      for (const o of res.body as Record<string, unknown>[]) {
-        expect(Object.keys(o).sort()).toEqual([
+      const body = res.body as Record<string, unknown>[];
+      expect(body.length).toBeGreaterThan(0);
+      for (const option of body) {
+        expect(Object.keys(option).sort()).toEqual([
+          'durationDeltaMin',
+          'matchType',
           'ownerMembershipId',
           'ownerName',
           'reasons',
           'shift',
         ]);
-        expect(Object.keys(o.shift as object).sort()).toEqual([
+        expect(Object.keys(option.shift as object).sort()).toEqual([
           'endAt',
           'id',
           'location',
           'requiredSkillIds',
           'startAt',
         ]);
-        expect(Object.keys(o.reasons as object).sort()).toEqual([
-          'hoursDeltaMin',
-          'myPreference',
-          'sameDay',
-        ]);
       }
       expect(JSON.stringify(res.body)).not.toMatch(
-        /theirPreference|pay|salary|wage|tips|weeklyMinutes|weeklyLimit|notes|unavailab/i,
+        /score|breakdown|preference|unavailab|failedRules|notes|secret-note|exchangeOpen/i,
       );
     });
 

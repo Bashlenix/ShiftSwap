@@ -85,7 +85,7 @@ export class ShiftsService {
       include: SHIFT_INCLUDE,
       orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
     });
-    return rows.map(toShiftDto);
+    return rows.map((r) => toShiftDto(r, org));
   }
 
   /** 404 when the shift is soft-deleted or belongs to another org. */
@@ -96,6 +96,48 @@ export class ShiftsService {
     });
     if (!row) throw notFound();
     return row;
+  }
+
+  /**
+   * Marks or unmarks the caller's own shift as open to exchange. Writes only the marker column:
+   * no version bump (it would invalidate active trades and managers' optimistic locks). The
+   * statement is audited as `shift.exchange_interest_set` (ids and the boolean only), in the same
+   * transaction, and only when the effective value changes, so a repeated call writes nothing new.
+   */
+  async setExchangeInterest(org: OrgContext, shiftId: string, open: boolean): Promise<ShiftDto> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockShift(tx, org.orgId, shiftId);
+      const current = await this.findInOrg(org.orgId, shiftId, tx);
+      if (current.assignedMembershipId !== org.membershipId) {
+        throw new DomainError('FORBIDDEN', 'You can only change this for your own shift');
+      }
+      const target = open ? org.membershipId : null;
+      if (current.exchangeOpenByMembershipId !== target) {
+        await tx.shift.updateMany({
+          where: {
+            id: shiftId,
+            organizationId: org.orgId,
+            deletedAt: null,
+            assignedMembershipId: org.membershipId,
+          },
+          data: { exchangeOpenByMembershipId: target },
+        });
+      }
+      // A stale marker from a former assignee counts as closed (see isOpenToExchange).
+      const wasOpen = current.exchangeOpenByMembershipId === org.membershipId;
+      if (wasOpen !== open) {
+        await this.audit.record(tx, {
+          orgId: org.orgId,
+          actorMembershipId: org.membershipId,
+          action: 'shift.exchange_interest_set',
+          entityType: 'shift',
+          entityId: shiftId,
+          before: { openToExchange: wasOpen },
+          after: { openToExchange: open },
+        });
+      }
+      return toShiftDto(await this.findInOrg(org.orgId, shiftId, tx), org);
+    });
   }
 
   async create(org: OrgContext, input: CreateShiftInput): Promise<ShiftWriteResponse> {
@@ -113,7 +155,10 @@ export class ShiftsService {
         location: input.location ?? null,
         notes: input.notes ?? null,
       });
-      return { shift: toShiftDto(created), warnings: await this.warningsFor(tx, org, created) };
+      return {
+        shift: toShiftDto(created, org),
+        warnings: await this.warningsFor(tx, org, created),
+      };
     });
   }
 
@@ -214,7 +259,7 @@ export class ShiftsService {
         { version: input.version },
       );
       const after = await this.findInOrg(org.orgId, shiftId, tx);
-      return { shift: toShiftDto(after), warnings: await this.warningsFor(tx, org, after) };
+      return { shift: toShiftDto(after, org), warnings: await this.warningsFor(tx, org, after) };
     });
   }
 

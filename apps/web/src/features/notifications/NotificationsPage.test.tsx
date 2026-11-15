@@ -56,7 +56,7 @@ describe('NotificationsPage', () => {
       await screen.findByText('New shift available: Sat 24 Oct, 10:00–18:00.')
     ).closest('li')!;
     expect(within(first).getByText('New')).toBeVisible();
-    expect(within(first).getByRole('link', { name: 'View offer' })).toHaveAttribute(
+    expect(within(first).getByRole('link', { name: 'View shift' })).toHaveAttribute(
       'href',
       '/orgs/org-1/offers/of1',
     );
@@ -86,8 +86,27 @@ describe('NotificationsPage', () => {
       );
     });
     expect(within(lis[0]).getByRole('link')).toHaveAccessibleName('Offer review');
-    expect(within(lis[1]).getByRole('link')).toHaveAccessibleName('My shifts');
-    expect(within(lis[3]).getByRole('link')).toHaveAccessibleName('View offer');
+    expect(within(lis[1]).getByRole('link')).toHaveAccessibleName('My requests');
+    expect(within(lis[2]).getByRole('link')).toHaveAccessibleName('My requests');
+    expect(within(lis[3]).getByRole('link')).toHaveAccessibleName('View shift');
+  });
+
+  it('links a request that went to someone else to My requests, where its outcome shows', async () => {
+    apiFetch.mockResolvedValue({
+      items: [
+        item('n', {
+          type: 'OFFER_APPROVED',
+          payload: { ...item('x').payload, role: 'notSelected' },
+        }),
+      ],
+      nextCursor: null,
+    });
+    renderWithOrg(<NotificationsPage />);
+    const [li] = await screen.findAllByRole('listitem');
+    expect(within(li).getByRole('link', { name: 'My requests' })).toHaveAttribute(
+      'href',
+      '/orgs/org-1/me/requests',
+    );
   });
 
   it('links a trade notification to that exchange', async () => {
@@ -105,7 +124,7 @@ describe('NotificationsPage', () => {
     apiFetch.mockResolvedValue({ items: [n], nextCursor: null });
     renderWithOrg(<NotificationsPage />);
     const [li] = await screen.findAllByRole('listitem');
-    expect(within(li).getByRole('link', { name: 'My trades' })).toHaveAttribute(
+    expect(within(li).getByRole('link', { name: 'View exchange request' })).toHaveAttribute(
       'href',
       '/orgs/org-1/me/trades/tr1',
     );

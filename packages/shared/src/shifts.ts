@@ -61,6 +61,9 @@ export type CreateShiftInput = z.infer<typeof createShiftSchema>;
 export type UpdateShiftInput = z.infer<typeof updateShiftSchema>;
 export type CreateUnavailabilityInput = z.infer<typeof createUnavailabilitySchema>;
 
+export const exchangeInterestSchema = z.object({ open: z.boolean() });
+export type ExchangeInterestInput = z.infer<typeof exchangeInterestSchema>;
+
 export interface ShiftDto {
   id: string;
   startAt: string;
@@ -71,6 +74,7 @@ export interface ShiftDto {
   notes: string | null;
   version: number;
   openOfferId: string | null;
+  openToExchange: boolean;
 }
 
 export interface ShiftWriteResponse {

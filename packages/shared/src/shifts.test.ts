@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createShiftSchema,
   createUnavailabilitySchema,
+  exchangeInterestSchema,
   rangeQuerySchema,
   shiftTimesError,
   updateShiftSchema,
@@ -103,5 +104,13 @@ describe('rangeQuerySchema', () => {
     expect(
       rangeQuerySchema.safeParse({ from: 'March 1', to: '2027-03-02T00:00:00Z' }).success,
     ).toBe(false);
+  });
+});
+
+describe('exchangeInterestSchema', () => {
+  it('accepts a boolean open flag and rejects anything else', () => {
+    expect(exchangeInterestSchema.safeParse({ open: true }).success).toBe(true);
+    expect(exchangeInterestSchema.safeParse({ open: 'yes' }).success).toBe(false);
+    expect(exchangeInterestSchema.safeParse({}).success).toBe(false);
   });
 });

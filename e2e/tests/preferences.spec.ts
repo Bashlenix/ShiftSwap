@@ -27,13 +27,16 @@ test('Anna saves a preference and it survives a reload', async ({ page }) => {
   await expectNoSeriousAxeViolations(page);
 });
 
-test('Availability, My shifts and Open offers fit a 320 px screen', async ({ page }) => {
+test('Availability, My shifts, My requests and Find extra shifts fit a 320 px screen', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await logInToLindenhof(page, 'anna@shiftswap.test');
   for (const [nav, heading] of [
     ['Availability', 'Availability'],
     ['My shifts', 'My shifts'],
-    ['Open offers', 'Open offers'],
+    ['Requests', 'My requests'],
+    ['Extra shifts', 'Find extra shifts'],
   ]) {
     await openPage(page, nav, heading);
     await expect(page.getByText('Loading…')).toHaveCount(0);

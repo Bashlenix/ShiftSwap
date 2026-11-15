@@ -140,6 +140,8 @@ export interface DemoShift {
   skills: string[];
   /** Email, placeholder name, or null for unassigned. */
   assignee: string | null;
+  /** The assignee marked this shift as open to exchange (an exchange opt-in, not an offer). */
+  openToExchange?: true;
 }
 
 /** Times are org-local (Europe/Berlin); dayOffset 0 = today. End <= start means next day. */
@@ -223,6 +225,33 @@ export const DEMO_SHIFTS: DemoShift[] = [
     end: '06:00',
     skills: ['Service'],
     assignee: 'mia@shiftswap.test',
+    // Mia would rather not work this overnight shift: colleagues see it as a mutual match.
+    openToExchange: true,
+  },
+  {
+    // Anna is open to exchanging this day shift. For Mia's overnight shift (L8) it is a
+    // "Mutually interested match".
+    key: 'L9',
+    externalId: 'S-1009',
+    org: 'lindenhof',
+    dayOffset: 6,
+    start: '09:00',
+    end: '17:00',
+    skills: ['Service'],
+    assignee: 'anna@shiftswap.test',
+    openToExchange: true,
+  },
+  {
+    // Not opted in, in no offer or exchange: for Mia's L8 it is a "Potential match" on every
+    // fresh seed (L5 joins it once Lukas holds it after README step 1).
+    key: 'L10',
+    externalId: 'S-1010',
+    org: 'lindenhof',
+    dayOffset: 5,
+    start: '12:00',
+    end: '17:00',
+    skills: ['Service'],
+    assignee: 'lukas@shiftswap.test',
   },
   {
     key: 'S1',

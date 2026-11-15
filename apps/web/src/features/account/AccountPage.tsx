@@ -80,7 +80,7 @@ export function AccountPage() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-slate-200 bg-surface">
+      <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-2xl items-center px-4 py-3">
           <Wordmark />
         </div>
@@ -89,7 +89,7 @@ export function AccountPage() {
         <p className="text-sm">
           <Link
             to="/orgs"
-            className="inline-flex min-h-11 items-center gap-1 font-medium text-brand-strong underline"
+            className="inline-flex min-h-11 items-center gap-1 font-medium text-accent underline"
           >
             <ChevronLeft aria-hidden="true" className="size-4" />
             Back to organisations
@@ -108,7 +108,7 @@ export function AccountPage() {
                 <dd>{data.user.email}</dd>
               </dl>
             </Card>
-            <Card className="border-red-200 p-4 sm:p-6">
+            <Card className="border-danger-line p-4 sm:p-6">
               <section aria-labelledby="delete-account-heading">
                 <h2 id="delete-account-heading" className="text-lg font-semibold">
                   Delete account

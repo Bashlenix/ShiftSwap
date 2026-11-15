@@ -1,5 +1,12 @@
 import { DateTime } from 'luxon';
-import { DEMO_NOTIFICATIONS, DEMO_OFFERS, demoInstant, demoShiftWindow } from './demo-data';
+import {
+  DEMO_NOTIFICATIONS,
+  DEMO_OFFERS,
+  DEMO_SHIFTS,
+  DEMO_TRADES,
+  demoInstant,
+  demoShiftWindow,
+} from './demo-data';
 
 const TZ = 'Europe/Berlin';
 
@@ -77,5 +84,36 @@ describe('DEMO_NOTIFICATIONS', () => {
     const created = DEMO_NOTIFICATIONS.find((n) => n.type === 'OFFER_CREATED')!;
     expect(created.actor).toBeUndefined();
     expect(created.owner).toBeUndefined();
+  });
+});
+
+describe('DEMO_SHIFTS exchange opt-ins', () => {
+  const optedIn = DEMO_SHIFTS.filter((s) => s.openToExchange);
+
+  it("opts in Mia's overnight L8 and Anna's L9: assigned shifts of two different people", () => {
+    expect(optedIn.map((s) => [s.key, s.assignee])).toEqual([
+      ['L8', 'mia@shiftswap.test'],
+      ['L9', 'anna@shiftswap.test'],
+    ]);
+  });
+
+  const held = new Set([
+    ...DEMO_OFFERS.map((o) => o.shift),
+    ...DEMO_TRADES.flatMap((t) => [t.initiatorShift, t.counterpartyShift]),
+  ]);
+
+  it('keeps opted-in shifts out of the seeded offers and exchange', () => {
+    expect(optedIn.filter((s) => held.has(s.key))).toEqual([]);
+  });
+
+  it("gives Mia's L8 a free, not opted-in Service shift of a colleague (a potential match on a fresh seed)", () => {
+    const l10 = DEMO_SHIFTS.find((s) => s.key === 'L10')!;
+    expect(l10).toMatchObject({
+      org: 'lindenhof',
+      skills: ['Service'],
+      assignee: 'lukas@shiftswap.test',
+    });
+    expect(l10.openToExchange).toBeUndefined();
+    expect(held.has('L10')).toBe(false);
   });
 });

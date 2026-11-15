@@ -46,7 +46,7 @@ describe('notificationPath', () => {
       }),
     ).toBe('/orgs/o1/me/trades/t1');
     expect(notificationPath('o1', { type: 'TRADE_APPROVED', payload: {} })).toBe(
-      '/orgs/o1/me/trades',
+      '/orgs/o1/me/requests',
     );
     expect(
       notificationPath('o1', {
@@ -81,9 +81,21 @@ describe('notificationPath', () => {
     'OFFER_EXPIRED',
     'ACCEPTANCE_RECEIVED',
     'OPEN_SHIFT_FILLED',
-  ] as const)('%s goes to my shifts', (type) => {
+  ] as const)('%s for the person who now works the shift goes to my shifts', (type) => {
     expect(notificationPath('o1', { type, payload: { role: 'selected' } })).toBe(
       '/orgs/o1/me/shifts',
+    );
+  });
+  it.each([
+    ['OFFER_APPROVED', 'owner'],
+    ['OFFER_APPROVED', 'notSelected'],
+    ['OFFER_REJECTED', 'owner'],
+    ['OFFER_REJECTED', 'candidate'],
+    ['OFFER_EXPIRED', 'owner'],
+    ['ACCEPTANCE_RECEIVED', 'owner'],
+  ] as const)('%s for the %s goes to my requests, where the outcome is shown', (type, role) => {
+    expect(notificationPath('o1', { type, payload: { role, offerId: 'f1' } })).toBe(
+      '/orgs/o1/me/requests',
     );
   });
   it('falls back to the notifications page', () => {

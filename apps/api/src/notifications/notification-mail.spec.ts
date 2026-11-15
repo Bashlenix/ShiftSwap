@@ -66,12 +66,23 @@ describe('buildNotificationMail', () => {
         '',
         'Shift: Fri 6 Nov, 18:00–23:00 (Café Lindenhof)',
         '',
-        'Open ShiftSwap: http://localhost:5173/orgs/o1/me/shifts',
+        'Open ShiftSwap: http://localhost:5173/orgs/o1/me/requests',
         '',
         'You get this email because you are a member of Café Lindenhof on ShiftSwap.',
       ].join('\n'),
     );
     expect(mail.html).toContain('Shift: Fri 6 Nov, 18:00–23:00 (Café Lindenhof)');
+  });
+
+  it('links an outcome the recipient follows as a request to My requests', () => {
+    const mail = buildNotificationMail({
+      ...base,
+      payload: { ...base.payload, role: 'notSelected' as const },
+    });
+    expect(mail.text).toContain('Open ShiftSwap: http://localhost:5173/orgs/o1/me/requests');
+    expect(mail.html).toMatch(
+      /<a href="http:\/\/localhost:5173\/orgs\/o1\/me\/requests"[^>]*>Open ShiftSwap<\/a>/,
+    );
   });
 
   it('escapes a hostile name in the HTML (heading, title, preheader) and keeps the subject one plain line', () => {

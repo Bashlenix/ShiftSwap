@@ -12,7 +12,7 @@ describe('errorMessage', () => {
       },
     });
     expect(errorMessage(err)).toBe(
-      "You can't take this shift: Overlaps another shift, Missing a required skill",
+      "You can't take this shift. You already have a shift at that time. You need a qualification required for this shift.",
     );
   });
 
@@ -28,7 +28,7 @@ describe('errorMessage', () => {
     ['OFFER_ALREADY_FILLED', 'Someone else claimed this shift first.'],
     ['OFFER_EXPIRED', 'This offer has expired.'],
     ['VERSION_CONFLICT', 'This was changed by someone else. The page has been refreshed.'],
-    ['OFFER_ALREADY_OPEN', 'This shift is already offered.'],
+    ['OFFER_ALREADY_OPEN', 'This shift is already offered to your colleagues.'],
     ['SELF_APPROVAL_FORBIDDEN', 'Another manager has to approve your own shift.'],
     ['INVALID_TRANSITION', 'This offer is no longer open.'],
     ['FORBIDDEN', "You don't have permission to do that."],
@@ -104,7 +104,7 @@ describe('errorMessage', () => {
   it('words TRADE_CONFLICT on an offer write as a shift held by an exchange', () => {
     const err = new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } });
     expect(errorMessage(err, { context: 'offer' })).toBe(
-      'This shift is in an exchange. Withdraw or finish the exchange first.',
+      'This shift is in an exchange request. Withdraw or finish that request first.',
     );
     expect(errorMessage(err, { context: 'trade' })).toMatch(/changed or is no longer available/);
   });
@@ -135,6 +135,22 @@ describe('errorMessage', () => {
     expect(errorMessage(err, { context: 'trade' })).toBe(
       'Another manager has to approve an exchange you are part of.',
     );
+  });
+
+  it('words TRADE_CONFLICT and TRADE_EXPIRED as list problems in the trade-options context', () => {
+    const conflict = new ApiError(409, { error: { code: 'TRADE_CONFLICT', message: 'x' } });
+    const expired = new ApiError(409, { error: { code: 'TRADE_EXPIRED', message: 'x' } });
+    expect(errorMessage(conflict, { context: 'trade-options' })).toBe(
+      "This shift is already in a give-away or exchange request, so it can't be exchanged right now.",
+    );
+    expect(errorMessage(expired, { context: 'trade-options' })).toBe(
+      'This shift starts too soon to be exchanged.',
+    );
+  });
+
+  it('keeps the default copy for other codes in the trade-options context', () => {
+    const err = new ApiError(503, { error: { code: 'SERVICE_UNAVAILABLE', message: 'x' } });
+    expect(errorMessage(err, { context: 'trade-options' })).toBe(errorMessage(err));
   });
 
   it('turns rule codes into plain English', () => {

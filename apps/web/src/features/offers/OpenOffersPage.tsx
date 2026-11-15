@@ -1,28 +1,33 @@
 import { useQuery } from '@tanstack/react-query';
 import { HandHelping } from 'lucide-react';
 import type { OfferSummaryDto } from '@shiftswap/shared';
+import { useRef } from 'react';
 import { Link, useParams } from 'react-router';
 import { Feedback } from '../../components/Feedback';
-import { StatusBadge } from '../../components/StatusBadge';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
 import { PageHeader } from '../../components/ui/page-header';
-import { Table, TD, TH, THead, TR } from '../../components/ui/table';
 import { apiFetch } from '../../lib/api';
+import { DateTile, shiftHours, ShiftTimeHeading } from '../../components/ShiftWhen';
 import { formatShiftTime } from '../../lib/format';
 import { orgApi, useOrg } from '../org/useOrg';
+import { APPROVED, WAITING_MANAGER } from '../requests/request-copy';
 import { useOfferMutation } from '../org/useOfferMutation';
 import { useSkillNames } from '../org/useSkillNames';
 
-/** Table action buttons may wrap to two lines on phones; let them grow past 44px. */
-const ACTION_BUTTON = 'h-auto min-h-11 py-1.5 leading-tight';
-
+/**
+ * "Find extra shifts": open shifts (taken at once) and colleagues' give-aways (a manager
+ * decides). The server only lists shifts the caller may take; the buttons call the existing
+ * claim / acceptance endpoints.
+ */
 export function OpenOffersPage() {
   const org = useOrg();
   // Set when a notification links to one offer: show only that one, with a way back to all.
   const { offerId } = useParams();
   const skillNames = useSkillNames();
-  const { error, notice, mutation } = useOfferMutation('Done.');
+  const { error, notice, mutation } = useOfferMutation();
+  const feedbackRef = useRef<HTMLDivElement>(null);
   const offers = useQuery({
     queryKey: ['offers', org.organizationId, 'eligible'],
     queryFn: () => apiFetch<OfferSummaryDto[]>(orgApi(org, '/offers?scope=eligible')),
@@ -32,32 +37,39 @@ export function OpenOffersPage() {
   const allLink = (
     <Link
       to={`/orgs/${org.organizationId}/offers`}
-      className="font-medium text-brand-strong underline underline-offset-2"
+      className="font-medium text-accent underline underline-offset-2"
     >
-      Show all open offers
+      Show all extra shifts
     </Link>
   );
 
-  const run = (method: 'POST' | 'DELETE', path: string) =>
-    mutation.mutate({ method, path: orgApi(org, path) });
+  // A taken shift leaves the list, and its button with it: keep focus on the result.
+  const run = (method: 'POST' | 'DELETE', path: string, text: string) =>
+    mutation.mutate(
+      { method, path: orgApi(org, path), notice: text },
+      { onSuccess: () => feedbackRef.current?.focus() },
+    );
 
   return (
-    <section aria-labelledby="open-offers-heading" className="flex flex-col gap-4">
+    <section
+      aria-labelledby="open-offers-heading"
+      className="mx-auto flex w-full max-w-2xl flex-col gap-4"
+    >
       <PageHeader
         id="open-offers-heading"
-        title="Open offers"
-        description="You only see offers you are allowed to take. The rules (rest time, daily and weekly hours, skills, availability) are company policy, not legal compliance."
+        title="Find extra shifts"
+        description="Shifts you are allowed to take, to work more hours."
       />
-      <Feedback error={error} notice={notice} />
+      <Feedback error={error} notice={notice} containerRef={feedbackRef} />
       {offers.isPending && <p>Loading…</p>}
-      {offers.isError && <p role="alert">Could not load offers. Please try again.</p>}
+      {offers.isError && <p role="alert">Could not load extra shifts. Please try again.</p>}
       {offerId && shown && shown.length > 0 && (
-        <p className="text-sm text-muted">Showing the offer from your notification. {allLink}</p>
+        <p className="text-sm text-muted">Showing the shift from your notification. {allLink}</p>
       )}
       {/* Right after taking it, the offer drops out of the list: don't call that "gone". */}
       {offerId && shown?.length === 0 && notice && <p className="text-sm">{allLink}</p>}
       {offerId && shown?.length === 0 && !notice && (
-        <EmptyState icon={HandHelping} title="This offer is no longer available to you.">
+        <EmptyState icon={HandHelping} title="This shift is no longer available to you.">
           <p className="text-sm text-muted">
             Someone may have taken it, it may have expired, or you can no longer take it.
           </p>
@@ -65,73 +77,112 @@ export function OpenOffersPage() {
         </EmptyState>
       )}
       {!offerId && shown?.length === 0 && (
-        <EmptyState icon={HandHelping} title="No open offers right now." />
+        <EmptyState icon={HandHelping} title="No extra shifts right now.">
+          <p className="text-sm text-muted">
+            New open shifts and shifts colleagues give away appear here, and you get a notification.
+          </p>
+        </EmptyState>
       )}
       {shown && shown.length > 0 && (
-        <Table>
-          <caption className="sr-only">Open offers you can take</caption>
-          <THead>
-            <TR>
-              <TH>Shift</TH>
-              <TH>Action</TH>
-              <TH>Offered by</TH>
-              <TH>Type</TH>
-              <TH>Skills</TH>
-              <TH>Location</TH>
-              <TH>Status</TH>
-            </TR>
-          </THead>
-          <tbody>
-            {shown.map((o) => (
-              <TR key={o.id}>
-                <TH scope="row">{formatShiftTime(o.shift.startAt, o.shift.endAt, org.timezone)}</TH>
-                <TD>
-                  {o.kind === 'OPEN_SHIFT' ? (
+        <ul aria-label="Extra shifts you can take" className="flex flex-col gap-3">
+          {shown.map((o) => {
+            const when = formatShiftTime(o.shift.startAt, o.shift.endAt, org.timezone);
+            const open = o.kind === 'OPEN_SHIFT';
+            const mine = o.myAcceptanceStatus;
+            // Same wording as the request cards in My requests.
+            const requestBadge =
+              mine === 'PENDING' ? WAITING_MANAGER : mine === 'SELECTED' ? APPROVED : null;
+            return (
+              <li
+                key={o.id}
+                className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4 sm:p-5"
+              >
+                <div className="flex items-center gap-4">
+                  <DateTile startAt={o.shift.startAt} timezone={org.timezone} />
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <ShiftTimeHeading
+                      startAt={o.shift.startAt}
+                      endAt={o.shift.endAt}
+                      timezone={org.timezone}
+                      className="text-lg"
+                    />
+                    <p className="text-sm text-muted">
+                      {skillNames(o.shift.requiredSkillIds)} ·{' '}
+                      {shiftHours(o.shift.startAt, o.shift.endAt)}
+                      {o.shift.location ? ` · ${o.shift.location}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm text-fg-soft">
+                    {open
+                      ? 'Open shift. It is yours as soon as you take it.'
+                      : `${o.originalOwnerName ?? 'A colleague'} is giving this shift away. A manager decides who gets it.`}
+                  </p>
+                  {mine === 'INVALIDATED' && (
+                    <p className="text-sm text-warning">
+                      The shift changed, so your earlier request was closed. Ask again if you still
+                      want it.
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-col items-start gap-3 [&>button]:w-full">
+                  {requestBadge && (
+                    <Badge tone={requestBadge.tone}>
+                      <span aria-hidden="true">{requestBadge.symbol}</span>
+                      {requestBadge.label}
+                    </Badge>
+                  )}
+                  {open ? (
                     <Button
-                      className={ACTION_BUTTON}
                       disabled={mutation.isPending}
-                      onClick={() => run('POST', `/offers/${o.id}/claim`)}
+                      aria-label={`Take this shift: ${when}`}
+                      onClick={() =>
+                        run(
+                          'POST',
+                          `/offers/${o.id}/claim`,
+                          'Shift taken. It is now on your schedule.',
+                        )
+                      }
                     >
-                      Claim
+                      Take this shift
                     </Button>
-                  ) : o.myAcceptanceStatus === 'PENDING' ? (
+                  ) : mine === 'PENDING' ? (
                     <Button
-                      className={ACTION_BUTTON}
                       variant="outline"
                       disabled={mutation.isPending}
-                      onClick={() => run('DELETE', `/offers/${o.id}/acceptances/me`)}
+                      aria-label={`Withdraw request: ${when}`}
+                      onClick={() =>
+                        run('DELETE', `/offers/${o.id}/acceptances/me`, 'Request withdrawn.')
+                      }
                     >
-                      Withdraw acceptance
+                      Withdraw request
                     </Button>
-                  ) : o.myAcceptanceStatus === 'SELECTED' ? null : (
-                    <div className="flex flex-col items-start gap-1">
-                      {o.myAcceptanceStatus === 'INVALIDATED' && (
-                        <p className="text-sm text-amber-900">
-                          The shift changed — accept again if you still want it.
-                        </p>
-                      )}
-                      <Button
-                        className={ACTION_BUTTON}
-                        disabled={mutation.isPending}
-                        onClick={() => run('POST', `/offers/${o.id}/acceptances`)}
-                      >
-                        Accept
-                      </Button>
-                    </div>
+                  ) : mine === 'SELECTED' ? null : (
+                    <Button
+                      disabled={mutation.isPending}
+                      aria-label={`Ask for this shift: ${when}`}
+                      onClick={() =>
+                        run(
+                          'POST',
+                          `/offers/${o.id}/acceptances`,
+                          'Request sent. A manager decides who gets the shift; it is not yours yet.',
+                        )
+                      }
+                    >
+                      Ask for this shift
+                    </Button>
                   )}
-                </TD>
-                <TD>{o.originalOwnerName ?? '—'}</TD>
-                <TD>{o.kind === 'GIVE_AWAY' ? 'Give-away' : 'Open shift'}</TD>
-                <TD>{skillNames(o.shift.requiredSkillIds)}</TD>
-                <TD>{o.shift.location ?? '—'}</TD>
-                <TD>
-                  {o.myAcceptanceStatus ? <StatusBadge status={o.myAcceptanceStatus} /> : '—'}
-                </TD>
-              </TR>
-            ))}
-          </tbody>
-        </Table>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
+      <p className="text-sm text-muted">
+        You only see shifts you are allowed to take. The rules (rest time, daily and weekly hours,
+        skills, availability) are company policy, not legal compliance.
+      </p>
     </section>
   );
 }

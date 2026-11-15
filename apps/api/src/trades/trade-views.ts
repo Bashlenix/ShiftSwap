@@ -2,12 +2,12 @@ import {
   TRADE_RESOLUTION_REASONS,
   type TradeDto,
   type TradeOptionDto,
-  type TradeOptionReasons,
   type TradeResolutionReason,
   type TradeShiftDto,
 } from '@shiftswap/shared';
 import type { Prisma, TradeRequest } from '../generated/prisma/client';
 import type { TradeOptionCandidate } from '../matching/trade-options';
+import type { TradeScore } from '../matching/trade-score';
 
 /** Both shifts with their required skills (the only shift fields a trade shows). */
 export const tradeInclude = {
@@ -101,10 +101,10 @@ export const shiftWithSkills = {
 } satisfies Prisma.ShiftInclude;
 export type ShiftWithSkills = Prisma.ShiftGetPayload<{ include: typeof shiftWithSkills }>;
 
-/** One ranked suggestion: shift times, skills, location, owner name, reasons. Nothing else. */
+/** One ranked suggestion: shift times, skills, location, owner name, match type, reasons. Never the score total or breakdown. */
 export function toTradeOptionDto(
   candidate: TradeOptionCandidate,
-  reasons: TradeOptionReasons,
+  score: TradeScore,
 ): TradeOptionDto {
   const s = candidate.shift;
   return {
@@ -117,6 +117,8 @@ export function toTradeOptionDto(
     },
     ownerMembershipId: candidate.ownerMembershipId,
     ownerName: candidate.ownerName,
-    reasons,
+    matchType: score.matchType,
+    reasons: score.reasons,
+    durationDeltaMin: score.durationDeltaMin,
   };
 }

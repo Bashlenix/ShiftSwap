@@ -169,16 +169,19 @@ export async function seedDemo(
   }));
   const createdShifts = await prisma.shift.createManyAndReturn({
     select: { id: true, version: true },
-    data: shiftRows.map((r) => ({
-      id: r.id,
-      organizationId: orgIds.get(r.def.org)!,
-      externalId: r.def.externalId ?? null,
-      startAt: r.startAt,
-      endAt: r.endAt,
-      assignedMembershipId: r.def.assignee
-        ? memberIds.get(`${r.def.org}|${r.def.assignee}`)!
-        : null,
-    })),
+    data: shiftRows.map((r) => {
+      const assignee = r.def.assignee ? memberIds.get(`${r.def.org}|${r.def.assignee}`)! : null;
+      return {
+        id: r.id,
+        organizationId: orgIds.get(r.def.org)!,
+        externalId: r.def.externalId ?? null,
+        startAt: r.startAt,
+        endAt: r.endAt,
+        assignedMembershipId: assignee,
+        // The opt-in counts only while this member owns the shift.
+        exchangeOpenByMembershipId: r.def.openToExchange ? assignee : null,
+      };
+    }),
   });
   const shiftVersions = new Map(createdShifts.map((c) => [c.id, c.version]));
   await prisma.shiftSkill.createMany({

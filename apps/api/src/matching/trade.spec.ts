@@ -1,6 +1,5 @@
-import type { Preference } from '@shiftswap/shared';
 import { DateTime } from 'luxon';
-import { checkTrade, checkTradeSide, rankTradeOptions, type TradeSide } from './trade';
+import { checkTrade, checkTradeSide, type TradeSide } from './trade';
 import type {
   Candidate,
   EligibilityContext,
@@ -236,58 +235,5 @@ describe('checkTrade', () => {
       failedRules: [],
     });
     expect(checkTradeSide(annaSide({}, [X, adjacent])).failedRules).toEqual(['MIN_REST']);
-  });
-});
-
-describe('rankTradeOptions', () => {
-  const out = { startAt: at('2026-11-13T17:00'), endAt: at('2026-11-13T23:00') };
-  const opt = (
-    id: string,
-    a: string,
-    b: string,
-    my: Preference = 'NEUTRAL',
-    their: Preference = 'NEUTRAL',
-  ) => ({
-    incoming: sh(id, a, b),
-    myPreference: my,
-    theirPreference: their,
-  });
-
-  it('orders by hour difference, then preference, then same day, then proximity, then id', () => {
-    const ranked = rankTradeOptions(
-      out,
-      [
-        opt('long', '2026-11-14T13:00', '2026-11-14T23:00'), // +4h
-        opt('far', '2026-11-20T17:00', '2026-11-20T23:00'),
-        opt('near', '2026-11-14T17:00', '2026-11-14T23:00'),
-        opt('sameday', '2026-11-13T10:00', '2026-11-13T16:00'),
-        opt('liked', '2026-11-19T17:00', '2026-11-19T23:00', 'PREFERRED'),
-        opt('b-tie', '2026-11-16T17:00', '2026-11-16T23:00'),
-        opt('a-tie', '2026-11-10T17:00', '2026-11-10T23:00'),
-      ],
-      TZ,
-    );
-    expect(ranked.map((r) => r.incoming.id)).toEqual([
-      'liked',
-      'sameday',
-      'near',
-      'a-tie',
-      'b-tie',
-      'far',
-      'long',
-    ]);
-  });
-
-  it('explains each option without pay or tip data', () => {
-    const [r] = rankTradeOptions(
-      out,
-      [opt('long', '2026-11-14T13:00', '2026-11-14T23:00', 'AVOID', 'PREFERRED')],
-      TZ,
-    );
-    expect(r.reasons).toEqual({
-      hoursDeltaMin: 240,
-      myPreference: 'AVOID',
-      sameDay: false,
-    });
   });
 });

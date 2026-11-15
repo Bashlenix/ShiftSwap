@@ -37,6 +37,15 @@ describe('MemberDialog', () => {
     apiSend.mockReset();
   });
 
+  it('is wider than the default dialog from sm up and a full-width sheet on phones', () => {
+    open();
+    const classes = screen.getByRole('dialog').className.split(/\s+/);
+    expect(classes).toContain('sm:max-w-lg');
+    expect(classes).not.toContain('sm:max-w-md');
+    // An unprefixed max width would cap the phone bottom sheet and pin it to the left.
+    expect(classes.filter((c) => c.startsWith('max-w-'))).toEqual([]);
+  });
+
   it('has labelled fields and the email hint', () => {
     open();
     expect(screen.getByLabelText('Name')).toBeVisible();

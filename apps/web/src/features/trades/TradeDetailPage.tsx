@@ -8,7 +8,16 @@ import { useOrg } from '../org/useOrg';
 import { useTrade, useTradeMutation } from './useTrades';
 import { TradeActions } from './TradeActions';
 import { TradeStatusBadge } from './TradeStatusBadge';
-import { isParty, otherParty, partiesLabel, statusSentence, viewerSides } from './trade-copy';
+import {
+  canTryAgain,
+  isParty,
+  needsViewerAnswer,
+  otherParty,
+  partiesLabel,
+  statusSentence,
+  tradeResponsibility,
+  viewerSides,
+} from './trade-copy';
 
 function Side({
   id,
@@ -26,12 +35,14 @@ function Side({
   return (
     <section
       aria-labelledby={id}
-      className="flex flex-col gap-1 rounded-card border border-slate-200 bg-surface p-4"
+      className="flex flex-col gap-1 rounded-card border border-line bg-surface p-4"
     >
-      <h2 id={id} className="text-lg font-semibold">
+      <h2 id={id} className="text-xs font-semibold tracking-wider text-muted uppercase">
         {title}
       </h2>
-      <p>{formatShiftTime(shift.startAt, shift.endAt, timezone)}</p>
+      <p className="font-semibold tabular-nums">
+        {formatShiftTime(shift.startAt, shift.endAt, timezone)}
+      </p>
       <p className="text-sm text-muted">{shift.location ?? 'No location'}</p>
       <p className="text-sm text-muted">{who}</p>
     </section>
@@ -46,16 +57,16 @@ export function TradeDetailPage() {
   const { error, notice, mutation, act } = useTradeMutation(() => feedbackRef.current?.focus());
   const back = (
     <Link
-      to={`/orgs/${org.organizationId}/me/trades`}
-      className="inline-flex min-h-11 items-center font-medium text-brand-strong underline underline-offset-2"
+      to={`/orgs/${org.organizationId}/me/requests`}
+      className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2"
     >
-      Back to my trades
+      Back to my requests
     </Link>
   );
   const t = trade.data;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
       {back}
       {trade.isPending && <p>Loading…</p>}
       {trade.isError && <p role="alert">Could not load this exchange. It may no longer exist.</p>}
@@ -68,9 +79,17 @@ export function TradeDetailPage() {
                 ? `Exchange with ${otherParty(t, org.membershipId)}`
                 : `Exchange between ${partiesLabel(t)}`
             }
-            actions={<TradeStatusBadge status={t.status} />}
+            actions={
+              <TradeStatusBadge
+                status={t.status}
+                needsYou={needsViewerAnswer(t, org.membershipId)}
+              />
+            }
           />
-          <p>{statusSentence(t, org.membershipId)}</p>
+          <div className="flex flex-col gap-1">
+            <p>{statusSentence(t, org.membershipId)}</p>
+            <p className="font-medium empty:hidden">{tradeResponsibility(t, org.membershipId)}</p>
+          </div>
           <Feedback error={error} notice={notice} containerRef={feedbackRef} collapse />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {sideProps(t, org.membershipId).map((side) => (
@@ -78,6 +97,14 @@ export function TradeDetailPage() {
             ))}
           </div>
           <TradeActions trade={t} busy={mutation.isPending} onAct={act} />
+          {canTryAgain(t, org.membershipId) && (
+            <Link
+              to={`/orgs/${org.organizationId}/me/shifts`}
+              className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2"
+            >
+              Choose another option in My shifts
+            </Link>
+          )}
         </>
       )}
     </div>

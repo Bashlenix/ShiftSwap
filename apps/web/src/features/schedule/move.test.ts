@@ -14,6 +14,7 @@ const shift = (over: Partial<ShiftDto> = {}): ShiftDto => ({
   notes: null,
   version: 1,
   openOfferId: null,
+  openToExchange: false,
   ...over,
 });
 

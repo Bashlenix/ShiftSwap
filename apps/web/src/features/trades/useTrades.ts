@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ACTIVE_TRADE_STATUSES as ACTIVE_STATUS_LIST,
+  type ShiftDto,
   type TradeDto,
   type TradeOptionDto,
   type TradeReviewDto,
   type TradeStatus,
 } from '@shiftswap/shared';
 import { useState } from 'react';
-import { apiFetch, apiSend } from '../../lib/api';
+import { ApiError, apiFetch, apiSend } from '../../lib/api';
 import { errorMessage, type ErrorMessageOptions } from '../../lib/error-messages';
 import { partiesLabel } from './trade-copy';
 import { orgApi, useOrg } from '../org/useOrg';
@@ -47,6 +48,19 @@ export function useTrade(tradeId: string | undefined) {
 /** Third query-key segment of the exchange options queries: `['trades', orgId, OPTIONS_KEY, shiftId]`. */
 const OPTIONS_KEY = 'options';
 
+/**
+ * A 4xx is a definite answer (conflict, expired): retrying only delays it by seconds. 408 and
+ * 429 only say "try again later", so they retry like a 5xx or a network error.
+ */
+function isFinalAnswer(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status >= 400 &&
+    err.status < 500 &&
+    ![408, 429].includes(err.status)
+  );
+}
+
 export function useTradeOptions(shiftId: string) {
   const org = useOrg();
   return useQuery({
@@ -55,6 +69,7 @@ export function useTradeOptions(shiftId: string) {
       apiFetch<TradeOptionDto[]>(
         orgApi(org, `/trades/options?shiftId=${encodeURIComponent(shiftId)}`),
       ),
+    retry: (failures, err) => !isFinalAnswer(err) && failures < 3,
   });
 }
 
@@ -144,4 +159,27 @@ export function useTradeMutation(onSuccess?: () => void) {
       },
     });
   return { error, notice, mutation, act };
+}
+
+/**
+ * Opt a shift in or out of "open to exchange". The server returns the updated shift. Whatever
+ * the outcome, shifts and the exchange options are refetched so both show the real state.
+ */
+export function useExchangeInterest(shiftId: string) {
+  const org = useOrg();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const mutation = useMutation({
+    mutationFn: (open: boolean) =>
+      apiSend<ShiftDto>('PUT', orgApi(org, `/shifts/${shiftId}/exchange-interest`), { open }),
+    onMutate: () => setError(null),
+    onError: (err) => setError(errorMessage(err, { context: 'trade' })),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['shifts'] }),
+        queryClient.invalidateQueries({ queryKey: ['trades', org.organizationId, OPTIONS_KEY] }),
+      ]);
+    },
+  });
+  return { mutation, error };
 }

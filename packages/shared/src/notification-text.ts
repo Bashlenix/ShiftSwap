@@ -147,22 +147,22 @@ export function notificationText(
           names,
           ['owner'],
           (x) =>
-            `${x.owner}'s offer for ${time} was cancelled. Check open shifts if you still want it.`,
-          `The offer for ${time} was cancelled. Check open shifts if you still want it.`,
+            `${x.owner}'s offer for ${time} was cancelled. Look under Find extra shifts if you still want it.`,
+          `The offer for ${time} was cancelled. Look under Find extra shifts if you still want it.`,
         );
       return pick(
         names,
         ['owner'],
-        (x) => `${x.owner}'s shift ${time} changed. Accept again if you still want it.`,
-        `The shift ${time} changed. Accept again if you still want it.`,
+        (x) => `${x.owner}'s shift ${time} changed. Ask for this shift again if you still want it.`,
+        `The shift ${time} changed. Ask for this shift again if you still want it.`,
       );
     case 'OPEN_SHIFT_FILLED':
-      if (role === 'selected') return `You claimed the open shift ${time}.`;
+      if (role === 'selected') return `You took the open shift ${time}.`;
       if (role === 'manager')
         return pick(
           names,
           ['actor'],
-          (x) => `${x.actor} claimed the open shift ${time}.`,
+          (x) => `${x.actor} took the open shift ${time}.`,
           `The open shift ${time} was filled.`,
         );
       return FALLBACK;

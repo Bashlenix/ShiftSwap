@@ -3,16 +3,30 @@ import { ApiError } from './api';
 
 const GENERIC = 'Something went wrong. Please try again.';
 
+/** Why the reader themselves cannot take a shift, as a sentence instead of a rule label. */
+const OWN_RULE_SENTENCES: Record<RuleCode, string> = {
+  NOT_ACTIVE: 'Your membership is not active.',
+  IS_OWNER: 'This shift is already yours.',
+  MISSING_SKILL: 'You need a qualification required for this shift.',
+  OVERLAP: 'You already have a shift at that time.',
+  UNAVAILABLE: 'You marked yourself as unavailable at that time.',
+  MIN_REST: 'It would leave too little rest between your shifts.',
+  DAILY_LIMIT: 'It would put you over the daily hour limit.',
+  WEEKLY_LIMIT: 'It would put you over the weekly hour limit.',
+};
+
 /**
  * `candidate` is set where a manager reads the error about someone else (approving a
  * colleague), so INELIGIBLE names them instead of saying "You". `context` words
  * INVALID_TRANSITION for the Members screen / assigning a shift / a trade (default and `offer`:
  * the offer copy), and TRADE_CONFLICT for an offer write (the shift is held by an exchange).
+ * `trade-options` is the exchange suggestions list: nothing was sent, so TRADE_CONFLICT and
+ * TRADE_EXPIRED describe the shift, not a failed write.
  * `parties` names both people of a trade so a manager sees whose rules failed.
  */
 export interface ErrorMessageOptions {
   candidate?: string;
-  context?: 'member' | 'shift-assign' | 'trade' | 'offer';
+  context?: 'member' | 'shift-assign' | 'trade' | 'offer' | 'trade-options';
   parties?: { initiator: string; counterparty: string };
 }
 
@@ -26,10 +40,12 @@ export function errorMessage(err: unknown, opts: ErrorMessageOptions = {}): stri
   switch (err.code) {
     case 'INELIGIBLE': {
       const rules = (err.details?.failedRules as RuleCode[] | undefined) ?? [];
-      const reasons = ruleLabels(rules);
-      return opts.candidate
-        ? `${opts.candidate} can no longer take this shift: ${reasons}`
-        : `You can't take this shift: ${reasons}`;
+      if (opts.candidate)
+        return `${opts.candidate} can no longer take this shift: ${ruleLabels(rules)}`;
+      return [
+        "You can't take this shift.",
+        ...rules.map((r) => OWN_RULE_SENTENCES[r] ?? 'A scheduling rule does not allow it.'),
+      ].join(' ');
     }
     case 'OFFER_ALREADY_FILLED':
       return 'Someone else claimed this shift first.';
@@ -40,8 +56,10 @@ export function errorMessage(err: unknown, opts: ErrorMessageOptions = {}): stri
     case 'VERSION_CONFLICT':
       return 'This was changed by someone else. The page has been refreshed.';
     case 'TRADE_CONFLICT':
+      if (opts.context === 'trade-options')
+        return "This shift is already in a give-away or exchange request, so it can't be exchanged right now.";
       if (opts.context === 'offer')
-        return 'This shift is in an exchange. Withdraw or finish the exchange first.';
+        return 'This shift is in an exchange request. Withdraw or finish that request first.';
       return 'This exchange changed or is no longer available. The page has been refreshed. Nothing was swapped.';
     case 'TRADE_INELIGIBLE': {
       const base = 'This exchange no longer works with the scheduling rules.';
@@ -54,9 +72,10 @@ export function errorMessage(err: unknown, opts: ErrorMessageOptions = {}): stri
       return [base, ...sides, 'Nothing was swapped.'].join(' ');
     }
     case 'TRADE_EXPIRED':
+      if (opts.context === 'trade-options') return 'This shift starts too soon to be exchanged.';
       return 'This exchange request has expired. Nothing was swapped.';
     case 'OFFER_ALREADY_OPEN':
-      return 'This shift is already offered.';
+      return 'This shift is already offered to your colleagues.';
     case 'SELF_APPROVAL_FORBIDDEN':
       if (opts.context === 'trade')
         return 'Another manager has to approve an exchange you are part of.';

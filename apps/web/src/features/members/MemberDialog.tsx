@@ -139,7 +139,7 @@ function MemberForm({ member, skills, onClose, onAfterClose }: Omit<Props, 'open
 
   return (
     <DialogContent
-      className="max-h-[90vh] max-w-lg overflow-y-auto"
+      className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
       onCloseAutoFocus={(e) => {
         e.preventDefault();
         onAfterClose?.();
@@ -175,7 +175,7 @@ function MemberForm({ member, skills, onClose, onAfterClose }: Omit<Props, 'open
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-            <p id="member-email-hint" className="text-sm text-slate-700">
+            <p id="member-email-hint" className="text-sm text-fg-soft">
               Leave empty for staff without email (no login)
             </p>
           </div>
@@ -195,7 +195,7 @@ function MemberForm({ member, skills, onClose, onAfterClose }: Omit<Props, 'open
             {(isAdmin || member?.accessLevel === 'ADMIN') && <option value="ADMIN">Admin</option>}
           </select>
           {accessLocked && (
-            <p id="member-access-hint" className="text-sm text-slate-700">
+            <p id="member-access-hint" className="text-sm text-fg-soft">
               Only admins can change this.
             </p>
           )}
@@ -226,7 +226,7 @@ function MemberForm({ member, skills, onClose, onAfterClose }: Omit<Props, 'open
             value={hours}
             onChange={(e) => setHours(e.target.value)}
           />
-          <p id="member-limit-hint" className="text-sm text-slate-700">
+          <p id="member-limit-hint" className="text-sm text-fg-soft">
             Leave empty to use the organisation default.
           </p>
         </div>
