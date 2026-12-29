@@ -1,0 +1,76 @@
+name: Publish images
+
+# Codespaces download these images instead of building them (.devcontainer/).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One publish per branch at a time. A running one always finishes, so it cannot be cut off
+# between moving the two `main` tags; of the waiting ones only the newest runs.
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    # A manual run on another branch must not overwrite the `main` tag.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        app: [api, web]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
+          push: true
+          tags: ghcr.io/bashlenix/shiftswap-${{ matrix.app }}:${{ github.sha }}
+          # PR runs can read the cache that main writes.
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,scope=${{ matrix.app }},mode=max
+
+  # Moves `main` only after both images were built, so a failed build cannot leave the api and
+  # web tags on different commits. The two moves are separate registry calls, hence the retries;
+  # if one still fails, the red run is the signal to re-run this job.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point the main tags at this commit
+        run: |
+          # Re-running an old run must not move the tags back to old code.
+          tip="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)"
+          if [ -z "$tip" ]; then echo "::error::Cannot read the tip of main"; exit 1; fi
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on to $tip; leaving the tags alone"
+            exit 0
+          fi
+          for app in api web; do
+            image="ghcr.io/bashlenix/shiftswap-$app"
+            for attempt in 1 2 3 4 5; do
+              docker buildx imagetools create --tag "$image:main" "$image:$GITHUB_SHA" && break
+              if [ "$attempt" = 5 ]; then echo "::error::Could not tag $image"; exit 1; fi
+              sleep 10
+            done
+          done
