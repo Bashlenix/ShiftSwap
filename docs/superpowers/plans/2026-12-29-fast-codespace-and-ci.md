@@ -92,9 +92,9 @@ pull_policy: ${SHIFTSWAP_PULL_POLICY:-always}
 
 In `devcontainer.json`, rename `onCreateCommand` to `postCreateCommand` (value stays `npm ci`) and add `"initializeCommand": "bash .devcontainer/wait-for-images.sh"`.
 
-Create `.devcontainer/wait-for-images.sh` (no arguments, always exits 0). It returns at once unless the checked-out branch is `main` and `SHIFTSWAP_PULL_POLICY` is not `never`. Otherwise it polls GHCR anonymously every 10 s, for at most 10 minutes, until both `:<HEAD SHA>` manifests exist, then until both `:main` digests equal them. On timeout it prints a warning and continues.
+Create `.devcontainer/wait-for-images.sh` (no arguments, always exits 0). It returns at once, saying why, when `SHIFTSWAP_PULL_POLICY` is `never` or the checked-out commit is not (or no longer) the newest on the remote `main`. Otherwise it polls GHCR anonymously every 10 s, for at most 10 minutes, until both `:<HEAD SHA>` manifests exist, then until both `:main` digests equal them. On timeout it prints a warning and continues.
 
-Create `.devcontainer/docker-compose.build.yml`, which gives `api` and `web` their `build` (context `.`, own Dockerfile) and `pull_policy: build` back, and `scripts/codespace-build.sh`, which runs `docker compose up -d --build api web` with all three Compose files.
+Create `.devcontainer/docker-compose.build.yml`, which gives `api` and `web` their `build` (context `.`, own Dockerfile) and `pull_policy: build` back, and `scripts/codespace-build.sh`, which uses all three Compose files to rebuild and restart `api`, and copies the newly built `dist` into the running `web` container. `web` must not be recreated, because the workspace shares its network.
 
 - [ ] **Step 2: Check the merged Compose config**
 
@@ -103,7 +103,7 @@ Expected: `api` and `web` have the GHCR image, `pull_policy: always` and no `bui
 Run it again with `SHIFTSWAP_IMAGE_TAG=ci SHIFTSWAP_PULL_POLICY=never`.
 Expected: tag `ci` and `pull_policy: never`.
 Add `-f .devcontainer/docker-compose.build.yml`. Expected: both services have `build` again, and `api` still has `ALLOW_CODESPACE_ORIGINS: 'true'`.
-Run `wait-for-images.sh` on a feature branch. Expected: it returns within a second.
+Run `wait-for-images.sh` on a branch with its own commits. Expected: it returns within a few seconds and says why.
 
 - [ ] **Step 3: Update `ci.yml`**
 
@@ -124,7 +124,7 @@ Run actionlint as in Task 1. Expected: exit code 0.
 - [ ] **Step 5: Confirm the README command in a Codespace on this branch**
 
 Run `scripts/codespace-build.sh` in its terminal, then sign in through the forwarded `*.app.github.dev` address.
-Expected: the app restarts with the branch's code and the sign-in works. If port 5173 stops responding (the workspace shares the web container's network), use "Rebuild Container" guidance in the README instead and record why.
+Expected: the app restarts with the branch's code and the sign-in works. If it does not work, remove the script from the README before merging.
 
 - [ ] **Step 6: Review, commit, open the PR**
 

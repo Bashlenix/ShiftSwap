@@ -1,0 +1,15 @@
+# Used by scripts/codespace-build.sh: build api and web from this checkout instead of
+# downloading the published images. Repeats the build sections of docker-compose.yml because
+# docker-compose.devcontainer.yml removes them.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    pull_policy: build
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    pull_policy: build

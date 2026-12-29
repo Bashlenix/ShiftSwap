@@ -6,7 +6,7 @@ ShiftSwap is a multi-tenant B2B web app that replaces WhatsApp-style shift swapp
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Bashlenix/ShiftSwap?quickstart=1)
 
-Click the badge. A browser tab with the login page opens after about 5 minutes on the first start; much faster once the repository's Codespaces prebuild is enabled. Nothing to type in the terminal.
+Click the badge. A browser tab with the login page opens once the app has started; nothing is built, the ready-made images of `main` are downloaded. Nothing to type in the terminal.
 
 Password for every account: `ShiftSwap-Demo-2026`
 
@@ -56,6 +56,8 @@ If no tab opened: Ports tab → ShiftSwap (port 5173) → globe icon.
 If something goes wrong in the Codespace, the terminal can show the server logs: `docker compose logs api` (or `web`, `db`). From your own machine: `gh codespace logs` or `gh codespace ssh`.
 
 Security events are logged at `warn` with a `securityEvent` field: failed sign-ins, rate-limit hits (HTTP 429), blocked origins, requests for an organisation you are not an active member of, and requests above your access level. They hold IDs, method and path only (no email, name, IP address or origin). Filter them with `docker compose logs api | grep securityEvent`.
+
+The Codespace runs the published version of `main`, also when you open it on another branch. To run the code of your branch, or if the images cannot be downloaded, run `scripts/codespace-build.sh` in the terminal (takes a few minutes).
 
 Restarting or resuming the Codespace resets the demo data and logs you out. That is on purpose: every start gives a clean demo.
 

@@ -56,16 +56,17 @@ No Codespaces prebuild workflow exists in the repository, so the prebuild is mos
   `api` and `web`. The base `docker-compose.yml` keeps building from source, so laptops are unaffected.
 - Image tag and pull policy come from environment variables. Defaults: `main` and `always`.
 - `always` alone does not keep a prebuild fresh: a push starts the prebuild and the publish at the
-  same time, and containers that already exist in the snapshot are not replaced later. So on `main`,
-  an `initializeCommand` script waits (up to 10 minutes) until the images for the checked-out commit
-  are published before any container is created. On other branches it does not wait.
+  same time, and containers that already exist in the snapshot are not replaced later. So an
+  `initializeCommand` script waits (up to 10 minutes) until the images for the checked-out commit are
+  published before any container is created. It waits only while that commit is the newest on `main`,
+  so feature branches and older Codespaces being resumed start at once.
 - `npm ci` moves from `onCreateCommand` to `postCreateCommand`, which runs in the background. Only
   development needs it.
 
 Consequence: a Codespace opened on a feature branch shows the app from `main` until the developer
-runs `scripts/codespace-build.sh`. It builds from source with the dev container's Compose files; a
-plain `docker compose up --build` would drop the setting that allows sign-in through the Codespaces
-address. The README will say so.
+runs `scripts/codespace-build.sh`. It rebuilds the API container and replaces the web app's files
+in place. A plain `docker compose up --build` would drop the setting that allows sign-in through the
+Codespaces address, and would replace the web container whose network the workspace uses. The README will say so.
 
 ### 3. CI
 
