@@ -54,17 +54,17 @@ No Codespaces prebuild workflow exists in the repository, so the prebuild is mos
 
 - `.devcontainer/docker-compose.devcontainer.yml` replaces `build` with the published `image` for
   `api` and `web`. The base `docker-compose.yml` keeps building from source, so laptops are unaffected.
-- Image tag and pull policy come from environment variables. Defaults: `main` and `always`.
-- `always` alone does not keep a prebuild fresh: a push starts the prebuild and the publish at the
-  same time, and containers that already exist in the snapshot are not replaced later. So an
-  `initializeCommand` script waits (up to 10 minutes) until the images for the checked-out commit are
-  published before any container is created. It waits only while that commit is the newest on `main`,
-  so feature branches and older Codespaces being resumed start at once.
+- Image tag and pull policy come from environment variables. Defaults: `main` and `missing`, so a
+  stopped Codespace can resume without the registry. Only `linux/amd64` is published.
+- A push starts the prebuild and the publish at the same time, and containers that already exist in
+  the snapshot are not replaced later. So an `initializeCommand` script, `prepare-images.sh`, asks
+  GitHub whether a publish of the checked-out commit is running, waits for it (up to 10 minutes) and
+  then downloads the newest images. If containers already exist, it does nothing.
 - `npm ci` moves from `onCreateCommand` to `postCreateCommand`, which runs in the background. Only
   development needs it.
 
 Consequence: a Codespace opened on a feature branch shows the app from `main` until the developer
-runs `scripts/codespace-build.sh`. It rebuilds the API container and replaces the web app's files
+runs `scripts/codespace-build.sh`. It resets the demo database, rebuilds the API container and replaces the web app's files
 in place. A plain `docker compose up --build` would drop the setting that allows sign-in through the
 Codespaces address, and would replace the web container whose network the workspace uses. The README will say so.
 
@@ -99,5 +99,6 @@ Codespaces address, and would replace the web container whose network the worksp
 
 ## Risks
 
-- GHCR unreachable: the start fails. Recovery is `scripts/codespace-build.sh`; goes in the README.
+- GHCR unreachable: the start fails. Recovery is rebuilding the container later; goes in the README. An
+  existing Codespace still resumes.
 - Bad merge to `main`: re-run the publish workflow on a revert. SHA tags keep older versions.

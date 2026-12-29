@@ -1074,7 +1074,7 @@ sequenceDiagram
   - `workspace` service uses `network_mode: service:web`, so `localhost:5173` inside the primary container is the web app (Codespaces forwards ports from the primary container only); `forwardPorts: [5173]`; `portsAttributes`: 5173 label "ShiftSwap", `onAutoForward: openBrowser`; Mailpit is not forwarded: it runs with `MP_WEBROOT=mailpit` and the web container proxies `/mailpit/` to it; API port 3000 not forwarded (reached via proxy)
   - features `sshd` and `docker-outside-of-docker` so `gh codespace logs`/`ssh` and `docker compose logs` work for debugging
   - `api` and `web` use the images published from `main` to GHCR instead of building; `scripts/codespace-build.sh` builds the checked-out branch instead
-  - `initializeCommand`: when the newest commit of `main` is checked out, waits up to 10 minutes until the images of the checked-out commit are published, so a prebuild does not store an older version
+  - `initializeCommand` (`prepare-images.sh`): while a publish of the checked-out commit is running, waits up to 10 minutes for it, so a prebuild does not store an older version; then downloads the newest images
   - `postCreateCommand`: `npm ci` in the background, for development only; the app does not need it
   - No `postStartCommand` that needs the user; all runtime steps live in container entrypoints
 - `docker-compose.yml`: `db` (postgres, healthcheck), `mailpit`, `api` (entrypoint: secret → migrate → seed → `node dist/main`, `restart: unless-stopped`, `depends_on: db healthy`), `web` (`vite preview` with `/api` proxy, `depends_on: api healthy`), `workspace` (dev tools).

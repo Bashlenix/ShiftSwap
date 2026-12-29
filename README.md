@@ -57,7 +57,7 @@ If something goes wrong in the Codespace, the terminal can show the server logs:
 
 Security events are logged at `warn` with a `securityEvent` field: failed sign-ins, rate-limit hits (HTTP 429), blocked origins, requests for an organisation you are not an active member of, and requests above your access level. They hold IDs, method and path only (no email, name, IP address or origin). Filter them with `docker compose logs api | grep securityEvent`.
 
-The Codespace runs the published version of `main`, also when you open it on another branch. To run the code of your branch, or if the images cannot be downloaded, run `scripts/codespace-build.sh` in the terminal (takes a few minutes).
+The Codespace runs the published version of `main`, also when you open it on another branch. To run the code of your branch, run `scripts/codespace-build.sh` in the terminal (takes a few minutes and resets the demo data). If the Codespace cannot start because the images could not be downloaded, try "Codespaces: Rebuild Container" later.
 
 Restarting or resuming the Codespace resets the demo data and logs you out. That is on purpose: every start gives a clean demo.
 

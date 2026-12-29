@@ -4,18 +4,21 @@ services:
   # on a laptop does not trust them.
   #
   # api and web use the images published from main (publish-images.yml) instead of building, so a
-  # Codespace opens fast. CI sets the variables to test the images built from the PR.
+  # Codespace opens fast. prepare-images.sh fetches the newest ones; `missing` lets a stopped
+  # Codespace resume without the registry. Only linux/amd64 is published. CI sets the variables to test the images built from the PR.
   api:
     build: !reset null
     image: ghcr.io/bashlenix/shiftswap-api:${SHIFTSWAP_IMAGE_TAG:-main}
-    pull_policy: ${SHIFTSWAP_PULL_POLICY:-always}
+    platform: linux/amd64
+    pull_policy: ${SHIFTSWAP_PULL_POLICY:-missing}
     environment:
       ALLOW_CODESPACE_ORIGINS: 'true'
 
   web:
     build: !reset null
     image: ghcr.io/bashlenix/shiftswap-web:${SHIFTSWAP_IMAGE_TAG:-main}
-    pull_policy: ${SHIFTSWAP_PULL_POLICY:-always}
+    platform: linux/amd64
+    pull_policy: ${SHIFTSWAP_PULL_POLICY:-missing}
 
   workspace:
     image: mcr.microsoft.com/devcontainers/typescript-node:5.2.3-22-bookworm
