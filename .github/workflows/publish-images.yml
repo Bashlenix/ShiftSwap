@@ -1,0 +1,64 @@
+name: Publish images
+
+# Codespaces download these images instead of building them (.devcontainer/).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One publish per branch at a time. A running one always finishes, so it cannot be cut off
+# between moving the two `main` tags; of the waiting ones only the newest runs.
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    # A manual run on another branch must not overwrite the `main` tag.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        app: [api, web]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
+          push: true
+          tags: ghcr.io/bashlenix/shiftswap-${{ matrix.app }}:${{ github.sha }}
+          # PR runs can read the cache that main writes.
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,scope=${{ matrix.app }},mode=max
+
+  # Moves `main` only after both images were built, so a Codespace never mixes an api and a
+  # web image from different commits because one build failed.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point the main tags at this commit
+        run: |
+          for app in api web; do
+            image="ghcr.io/bashlenix/shiftswap-$app"
+            docker buildx imagetools create --tag "$image:main" "$image:$GITHUB_SHA"
+          done
