@@ -70,15 +70,28 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   stack-smoke:
-    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Smoke-check helpers self-test
         run: scripts/test-smoke-checks.sh
+      - uses: docker/setup-buildx-action@v4
+      # Unchanged layers come from the cache that publish-images.yml writes on main.
+      - name: Build this commit's images
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: docker-compose.yml
+          targets: api,web
+          load: true
+          set: |
+            api.tags=shiftswap-api
+            web.tags=shiftswap-web
+            api.cache-from=type=gha,scope=api
+            web.cache-from=type=gha,scope=web
       - name: Start the stack
-        run: docker compose up -d --build --wait
+        run: docker compose up -d --wait
       - name: Smoke test
         run: scripts/smoke-stack.sh
       - name: Show logs on failure
@@ -89,11 +102,14 @@ jobs:
         run: docker compose down -v
 
   zero-setup:
-    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       COMPOSE_FILES: -f docker-compose.yml -f .devcontainer/docker-compose.devcontainer.yml
+      # A PR tests the images built below. The nightly run downloads the published ones, exactly
+      # like the professor's Codespace.
+      SHIFTSWAP_IMAGE_TAG: ${{ github.event_name == 'schedule' && 'main' || 'ci' }}
+      SHIFTSWAP_PULL_POLICY: ${{ github.event_name == 'schedule' && 'missing' || 'never' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -102,8 +118,30 @@ jobs:
           cache: npm
       - name: Install test tooling
         run: npm ci --ignore-scripts
+      - uses: docker/setup-buildx-action@v4
+      # Unchanged layers come from the cache that publish-images.yml writes on main.
+      - name: Build this commit's images
+        if: github.event_name != 'schedule'
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: docker-compose.yml
+          targets: api,web
+          load: true
+          set: |
+            api.tags=ghcr.io/bashlenix/shiftswap-api:ci
+            web.tags=ghcr.io/bashlenix/shiftswap-web:ci
+            api.cache-from=type=gha,scope=api
+            web.cache-from=type=gha,scope=web
       - name: Start the dev container (same path as a Codespace)
         run: npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+      - name: The running app uses the expected images
+        run: |
+          for app in api web; do
+            running="$(docker inspect -f '{{.Image}}' "shiftswap-$app-1")"
+            built="$(docker image inspect -f '{{.Id}}' "ghcr.io/bashlenix/shiftswap-$app:$SHIFTSWAP_IMAGE_TAG")"
+            [ "$running" = "$built" ] || { echo "::error::$app runs $running, not $built"; exit 1; }
+          done
       - name: Wait for the login page
         run: npx --yes wait-on@9.5.1 -t 300000 http-get://localhost:5173/login
       # Codespaces forwards ports from inside the workspace container, not from the VM,

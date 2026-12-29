@@ -12,6 +12,6 @@
   "portsAttributes": {
     "5173": { "label": "ShiftSwap", "onAutoForward": "openBrowser" }
   },
-  "onCreateCommand": "npm ci",
+  "initializeCommand": "bash .devcontainer/prepare-images.sh",
   "customizations": { "codespaces": { "openFiles": ["DEMO_ACCOUNTS.md"] } }
 }

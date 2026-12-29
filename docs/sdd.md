@@ -10,7 +10,7 @@ An employee offers a shift. ShiftSwap filters coworkers by hard rules (skills, o
 
 ShiftSwap is the source of truth for the schedule in the MVP, but stores `external_id` / `source` on members and shifts so HR or scheduling integrations can be added later.
 
-Architecture: React SPA + NestJS modular monolith + PostgreSQL, with email/password auth via the Better Auth library stored in ShiftSwap's own database. The system runs in **GitHub Codespaces**: opening a Codespace builds, migrates, seeds demo data and opens the app in the browser automatically, so the professor only types a demo email and password from the README. GitHub Actions runs CI on every PR.
+Architecture: React SPA + NestJS modular monolith + PostgreSQL, with email/password auth via the Better Auth library stored in ShiftSwap's own database. The system runs in **GitHub Codespaces**: opening a Codespace downloads the published app images, migrates, seeds demo data and opens the app in the browser automatically, so the professor only types a demo email and password from the README. GitHub Actions runs CI on every PR.
 
 The core technical showcase is the eligibility + ranking engine and the concurrency-safe offer workflow.
 
@@ -1053,7 +1053,7 @@ sequenceDiagram
     participant CS as Codespace (Compose)
     participant API as api container
     participant WEB as web container
-    Note over GH: Prebuild already ran on last push to main:<br/>images built, npm ci, Prisma client, web + api builds
+    Note over GH: Last push to main already published the<br/>api + web images, and the prebuild downloaded them
     Prof->>GH: Click "Open in Codespaces" (README badge)
     GH->>CS: Start from prebuild
     CS->>CS: Start db, mailpit (healthchecks)
@@ -1073,12 +1073,14 @@ sequenceDiagram
   - `dockerComposeFile` + `service: workspace`, `runServices: [db, mailpit, api, web, workspace]`
   - `workspace` service uses `network_mode: service:web`, so `localhost:5173` inside the primary container is the web app (Codespaces forwards ports from the primary container only); `forwardPorts: [5173]`; `portsAttributes`: 5173 label "ShiftSwap", `onAutoForward: openBrowser`; Mailpit is not forwarded: it runs with `MP_WEBROOT=mailpit` and the web container proxies `/mailpit/` to it; API port 3000 not forwarded (reached via proxy)
   - features `sshd` and `docker-outside-of-docker` so `gh codespace logs`/`ssh` and `docker compose logs` work for debugging
-  - `onCreateCommand`: `npm ci`, `prisma generate`, build web + api (runs inside the **prebuild**, so it is not repeated at open time)
+  - `api` and `web` use the images published from `main` to GHCR instead of building; `scripts/codespace-build.sh` builds the checked-out branch instead
+  - `initializeCommand` (`prepare-images.sh`): while a publish of the checked-out commit is running, waits up to 10 minutes for it, so a prebuild does not store an older version; then downloads the newest images
+  - no automatic `npm ci`: the app does not need it, and it competes with the start for the 2 CPU cores; developers run it once themselves
   - No `postStartCommand` that needs the user; all runtime steps live in container entrypoints
 - `docker-compose.yml`: `db` (postgres, healthcheck), `mailpit`, `api` (entrypoint: secret → migrate → seed → `node dist/main`, `restart: unless-stopped`, `depends_on: db healthy`), `web` (`vite preview` with `/api` proxy, `depends_on: api healthy`), `workspace` (dev tools).
 - `apps/api/Dockerfile`: multi-stage, non-root user, `HEALTHCHECK` on `/health/live`.
-- **Codespaces prebuild** configured for `main` so opening a Codespace skips installs and builds.
-- `README.md`: "Open in GitHub Codespaces" badge, what to expect ("a browser tab opens in about a minute"), demo accounts table, link to Mailpit.
+- **Codespaces prebuild** configured for `main` so opening a Codespace also skips the image download.
+- `README.md`: "Open in GitHub Codespaces" badge, what to expect, demo accounts table, link to Mailpit.
 
 **Demo data:** the seed creates two orgs (to show multi-org and isolation), demo users with known passwords, a week of shifts, and offers in several states (open give-away with ranked acceptances, open shift, approved, expired) so every screen has content on first login. Shift dates are relative to today so the demo never shows only past shifts.
 
@@ -1088,7 +1090,7 @@ With Render dropped, the course's dev / stage / live environments map to three C
 
 |  | Dev | Stage (CI) | Live / Demo |
 | --- | --- | --- | --- |
-| Runs on | Developer's Codespace (feature branch) or laptop with Docker | GitHub Actions runner, ephemeral | Professor's Codespace from `main`, prebuilt |
+| Runs on | Developer's Codespace (feature branch, after `scripts/codespace-build.sh`; until then it shows `main`) or laptop with Docker | GitHub Actions runner, ephemeral | Professor's Codespace from `main`, prebuilt |
 | Started by | Opening the Codespace (same auto-start) | Every PR, plus a nightly run on `main` | Opening the Codespace |
 | Mode | Optional hot-reload override (`docker-compose.dev.yml`, proposal) | Production builds | Production builds |
 | Database | Codespace Postgres container | Throwaway Postgres container | Codespace Postgres container |
@@ -1116,11 +1118,11 @@ Trunk-based: short-lived feature branches → PR into `main` with one approving 
 7. Playwright smoke E2E + axe against that stack, logging in with a seeded demo account
 8. `npm audit` (fail on critical), `gitleaks`
 
-A newer push to a PR cancels its older run.
+The CI jobs run in parallel and reuse the image layers cached by the last publish from `main`; the zero-setup check runs the images built from the PR itself, and in the nightly run the published ones. A newer push to a PR cancels its older run.
 
 **On `main`:** the same pipeline runs nightly (and on demand via `workflow_dispatch`) instead of after every merge, because each merge was already gated by its PR run. GitHub refreshes the Codespaces prebuild for `main` on push as before. Every push to `main` also publishes the API and web images to GHCR (`publish-images.yml`). A red nightly run on `main` is fixed before anything else, because it means the professor's Codespace may not start.
 
-**Releases (optional):** tag `v*` for grading milestones; the professor can open a Codespace on that tag.
+**Releases (optional):** tag `v*` for grading milestones; a Codespace opened on a tag still starts with the current `main` images; run `scripts/codespace-build.sh` in it to get the tagged version.
 
 Dependabot opens weekly dependency PRs.
 

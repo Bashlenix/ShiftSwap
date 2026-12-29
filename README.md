@@ -6,7 +6,7 @@ ShiftSwap is a multi-tenant B2B web app that replaces WhatsApp-style shift swapp
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Bashlenix/ShiftSwap?quickstart=1)
 
-Click the badge. A browser tab with the login page opens after about 5 minutes on the first start; much faster once the repository's Codespaces prebuild is enabled. Nothing to type in the terminal.
+Click the badge. A browser tab with the login page opens once the app has started; nothing is built, the ready-made images of `main` are downloaded. Nothing to type in the terminal.
 
 Password for every account: `ShiftSwap-Demo-2026`
 
@@ -57,15 +57,19 @@ If something goes wrong in the Codespace, the terminal can show the server logs:
 
 Security events are logged at `warn` with a `securityEvent` field: failed sign-ins, rate-limit hits (HTTP 429), blocked origins, requests for an organisation you are not an active member of, and requests above your access level. They hold IDs, method and path only (no email, name, IP address or origin). Filter them with `docker compose logs api | grep securityEvent`.
 
+The Codespace runs the published version of `main`, also when you open it on another branch. To run the code of your branch, run `scripts/codespace-build.sh` in the terminal (takes a few minutes and resets the demo data). For lint, unit tests and the Git hooks in a Codespace, run `npm ci` once; it is not run automatically, because it would slow down the start. If the Codespace cannot start because the images could not be downloaded, try "Codespaces: Rebuild Container" later.
+
 Restarting or resuming the Codespace resets the demo data and logs you out. That is on purpose: every start gives a clean demo.
 
-## Run locally (developers)
+## Run locally with Docker
+
+You only need Docker (for example Docker Desktop, started) and a clone of this repository. In its folder, run:
 
 ```bash
 docker compose up
 ```
 
-Then open http://127.0.0.1:5173.
+The first start builds the app and takes several minutes. When it is up, open http://127.0.0.1:5173 and log in with a demo account from the table above.
 
 If a local Postgres already uses port 5432, publish the database on another port:
 
@@ -73,9 +77,13 @@ If a local Postgres already uses port 5432, publish the database on another port
 DB_PORT=5433 docker compose up
 ```
 
+In Windows PowerShell: `$env:DB_PORT=5433; docker compose up`.
+
 The API checks its environment variables at start-up (`apps/api/src/config/env.ts`). An invalid value (for example `SEED_ON_START=yes` or `PORT=abc`) stops the container before migrations (Compose keeps restarting it with the same error until fixed), and `docker compose logs api` names every bad variable and the rule it breaks (never the value).
 
 ### Run the tests
+
+This also needs Node.js 22.
 
 ```bash
 docker compose up -d --wait db

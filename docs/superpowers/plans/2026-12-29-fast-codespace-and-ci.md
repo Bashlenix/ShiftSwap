@@ -26,7 +26,7 @@
 2. Prebuild finishes before the images are published: the professor must still get the newest version. Pinned by the wait script in Task 2, step 1 and checked in Task 3, step 3.
 3. A PR silently testing `main`'s images instead of its own. Pinned by the image ID check in Task 2, step 3.
 4. A developer on a feature branch sees `main`'s app and is confused. Pinned by the README text in Task 2, step 4.
-5. Background `npm ci` fails: the app must still open. Pinned by CI starting the stack without it (Task 2, step 3).
+5. The app must open without `npm ci` in the workspace. Pinned by the dev container never running it (Task 2, step 1).
 
 ---
 
@@ -78,7 +78,7 @@ Branch: `chore/bashi-<date>-fast-codespace-start`, from `main` after Task 1 step
 
 **Interfaces:**
 - Consumes: Task 1's images and cache scopes.
-- Produces: `SHIFTSWAP_IMAGE_TAG` (default `main`) and `SHIFTSWAP_PULL_POLICY` (default `always`).
+- Produces: `SHIFTSWAP_IMAGE_TAG` (default `main`) and `SHIFTSWAP_PULL_POLICY` (default `missing`).
 
 - [ ] **Step 1: Switch the dev container override to images**
 
@@ -87,44 +87,44 @@ Add to `api` (keeping its `environment`), and the same with `shiftswap-web` for 
 ```yaml
 build: !reset null
 image: ghcr.io/bashlenix/shiftswap-api:${SHIFTSWAP_IMAGE_TAG:-main}
-pull_policy: ${SHIFTSWAP_PULL_POLICY:-always}
+platform: linux/amd64
+pull_policy: ${SHIFTSWAP_PULL_POLICY:-missing}
 ```
 
-In `devcontainer.json`, rename `onCreateCommand` to `postCreateCommand` (value stays `npm ci`) and add `"initializeCommand": "bash .devcontainer/wait-for-images.sh"`.
+In `devcontainer.json`, remove `onCreateCommand` (`npm ci`; developers run it themselves) and add `"initializeCommand": "bash .devcontainer/prepare-images.sh"`.
 
-Create `.devcontainer/wait-for-images.sh` (no arguments, always exits 0). It returns at once unless the checked-out branch is `main` and `SHIFTSWAP_PULL_POLICY` is not `never`. Otherwise it polls GHCR anonymously every 10 s, for at most 10 minutes, until both `:<HEAD SHA>` manifests exist, then until both `:main` digests equal them. On timeout it prints a warning and continues.
+Create `.devcontainer/prepare-images.sh` (no arguments, always exits 0). It does nothing when `SHIFTSWAP_PULL_POLICY` is `never` or `shiftswap-workspace-1` exists. Otherwise it asks the GitHub API for the publish run of the checked-out commit, waits while it is running (at most 10 minutes; 60 s for API errors or a commit too new to be listed), then pulls both `main` images. A failed pull only prints a warning.
 
-Create `.devcontainer/docker-compose.build.yml`, which gives `api` and `web` their `build` (context `.`, own Dockerfile) and `pull_policy: build` back, and `scripts/codespace-build.sh`, which runs `docker compose up -d --build api web` with all three Compose files.
+Create `.devcontainer/docker-compose.build.yml`, which gives `api` and `web` their `build` (context `.`, own Dockerfile) and `pull_policy: build` back, and `scripts/codespace-build.sh`, which uses all three Compose files to build both images, recreate the `shiftswap` database (an older checkout cannot use a newer schema) and restart `api`, and copies the newly built `dist` into the running `web` container. `web` must not be recreated, because the workspace shares its network.
 
 - [ ] **Step 2: Check the merged Compose config**
 
 Run: `docker compose -f docker-compose.yml -f .devcontainer/docker-compose.devcontainer.yml config`
-Expected: `api` and `web` have the GHCR image, `pull_policy: always` and no `build`.
+Expected: `api` and `web` have the GHCR image, `platform: linux/amd64`, `pull_policy: missing` and no `build`.
 Run it again with `SHIFTSWAP_IMAGE_TAG=ci SHIFTSWAP_PULL_POLICY=never`.
 Expected: tag `ci` and `pull_policy: never`.
 Add `-f .devcontainer/docker-compose.build.yml`. Expected: both services have `build` again, and `api` still has `ALLOW_CODESPACE_ORIGINS: 'true'`.
-Run `wait-for-images.sh` on a feature branch. Expected: it returns within a second.
+Run `prepare-images.sh` on a branch with its own commits. Expected: it returns within a few seconds and says why.
 
 - [ ] **Step 3: Update `ci.yml`**
 
 - Remove `needs: checks` from `stack-smoke` and `zero-setup`.
 - In both jobs, add `docker/setup-buildx-action@v4` and one `docker/build-push-action@v7` step per app with `load: true`, `push: false` and `cache-from: type=gha,scope=<app>`. Do not write the cache from PRs.
 - `stack-smoke` tags: `shiftswap-api` and `shiftswap-web` (the names Compose gives its own builds). Start with `docker compose up -d --wait`, without `--build`.
-- `zero-setup` tags: `ghcr.io/bashlenix/shiftswap-api:ci` and `-web:ci`. Set `SHIFTSWAP_IMAGE_TAG: ci` and `SHIFTSWAP_PULL_POLICY: never` in the job's `env`.
-- Start the dev container with `up --workspace-folder . --skip-non-blocking-commands`, so CI proves the app starts without the background `npm ci`.
+- `zero-setup` tags: `ghcr.io/bashlenix/shiftswap-api:ci` and `-web:ci`. Set `SHIFTSWAP_IMAGE_TAG: ci` and `SHIFTSWAP_PULL_POLICY: never` in the job's `env`. The nightly (`schedule`) run uses `main` and `missing` instead and skips the build, so it tests the published images like a real Codespace.
 - After the start, add a step that fails unless `docker inspect -f '{{.Image}}' shiftswap-api-1` equals `docker image inspect -f '{{.Id}}' ghcr.io/bashlenix/shiftswap-api:ci`, and the same for `web`.
 
 Run actionlint as in Task 1. Expected: exit code 0.
 
 - [ ] **Step 4: Update the docs**
 
-- README "Try it": the Codespace runs the published version of `main`. On a feature branch, or if the images cannot be downloaded, run `scripts/codespace-build.sh` in the terminal.
-- `docs/sdd.md` sections on the dev container, environments and CI: published images, background `npm ci`, parallel jobs. The live SDD is the source of truth, so make the same edits there.
+- README "Try it": the Codespace runs the published version of `main`. On a feature branch, run `scripts/codespace-build.sh` in the terminal.
+- `docs/sdd.md` sections on the dev container, environments and CI: published images, no automatic `npm ci`, parallel jobs. The live SDD is the source of truth, so make the same edits there.
 
 - [ ] **Step 5: Confirm the README command in a Codespace on this branch**
 
 Run `scripts/codespace-build.sh` in its terminal, then sign in through the forwarded `*.app.github.dev` address.
-Expected: the app restarts with the branch's code and the sign-in works. If port 5173 stops responding (the workspace shares the web container's network), use "Rebuild Container" guidance in the README instead and record why.
+Expected: the app restarts with the branch's code and the sign-in works. If it does not work, remove the script from the README before merging.
 
 - [ ] **Step 6: Review, commit, open the PR**
 
@@ -137,6 +137,6 @@ Expected: `checks`, `stack-smoke` and `zero-setup` pass. Record the total time i
 
 - [ ] **Step 1: Time a Codespace without a prebuild.** Open the README badge from the second account and note the time until the login page.
 - [ ] **Step 2: Turn on the prebuild.** Repository Settings > Codespaces > Set up prebuild: branch `main`, trigger on every push, only the professor's region, keep 1 version. Wait for its workflow to finish.
-- [ ] **Step 3: Check freshness.** After a later merge to `main`, confirm in the prebuild log that `wait-for-images.sh` ran and waited. Then create a Codespace and compare the running containers, not only the downloaded tag: `docker inspect -f '{{.Image}}' shiftswap-api-1` must equal `docker image inspect -f '{{.Id}}' ghcr.io/bashlenix/shiftswap-api:<newest main SHA>` after pulling that tag. Same for `web`. If the script did not run in the prebuild, stop and rethink this part.
+- [ ] **Step 3: Check freshness.** After a later merge to `main`, confirm in the prebuild log that `prepare-images.sh` ran and waited. Then create a Codespace and compare the running containers, not only the downloaded tag: `docker inspect -f '{{.Image}}' shiftswap-api-1` must equal `docker image inspect -f '{{.Id}}' ghcr.io/bashlenix/shiftswap-api:<newest main SHA>` after pulling that tag. Same for `web`. If the script did not run in the prebuild, stop and rethink this part.
 - [ ] **Step 4: Time it again and sign in** as `anna@shiftswap.test`. Expected: 90 s or less. If it is slower, record the slowest step before changing anything.
 - [ ] **Step 5: Record both times** in the README ("Try it") and the SDD (NFR-12), in a docs-only PR.
