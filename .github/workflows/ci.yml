@@ -133,9 +133,8 @@ jobs:
             web.tags=ghcr.io/bashlenix/shiftswap-web:ci
             api.cache-from=type=gha,scope=api
             web.cache-from=type=gha,scope=web
-      # --skip-non-blocking-commands: the app must start without the background `npm ci`.
       - name: Start the dev container (same path as a Codespace)
-        run: npx --yes @devcontainers/cli@0.89.0 up --workspace-folder . --skip-non-blocking-commands
+        run: npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
       - name: The running app uses the expected images
         run: |
           for app in api web; do

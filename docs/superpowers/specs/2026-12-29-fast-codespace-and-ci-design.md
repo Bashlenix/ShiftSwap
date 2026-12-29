@@ -60,8 +60,8 @@ No Codespaces prebuild workflow exists in the repository, so the prebuild is mos
   the snapshot are not replaced later. So an `initializeCommand` script, `prepare-images.sh`, asks
   GitHub whether a publish of the checked-out commit is running, waits for it (up to 10 minutes) and
   then downloads the newest images. If containers already exist, it does nothing.
-- `npm ci` moves from `onCreateCommand` to `postCreateCommand`, which runs in the background. Only
-  development needs it.
+- No automatic `npm ci`. Only development needs it, and in a real Codespace it kept both CPU cores busy
+  for 2m48s while the browser was opening. Developers run it once themselves.
 
 Consequence: a Codespace opened on a feature branch shows the app from `main` until the developer
 runs `scripts/codespace-build.sh`. It resets the demo database, rebuilds the API container and replaces the web app's files

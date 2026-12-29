@@ -13,6 +13,5 @@
     "5173": { "label": "ShiftSwap", "onAutoForward": "openBrowser" }
   },
   "initializeCommand": "bash .devcontainer/prepare-images.sh",
-  "postCreateCommand": "npm ci",
   "customizations": { "codespaces": { "openFiles": ["DEMO_ACCOUNTS.md"] } }
 }

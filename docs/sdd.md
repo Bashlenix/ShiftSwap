@@ -1075,7 +1075,7 @@ sequenceDiagram
   - features `sshd` and `docker-outside-of-docker` so `gh codespace logs`/`ssh` and `docker compose logs` work for debugging
   - `api` and `web` use the images published from `main` to GHCR instead of building; `scripts/codespace-build.sh` builds the checked-out branch instead
   - `initializeCommand` (`prepare-images.sh`): while a publish of the checked-out commit is running, waits up to 10 minutes for it, so a prebuild does not store an older version; then downloads the newest images
-  - `postCreateCommand`: `npm ci` in the background, for development only; the app does not need it
+  - no automatic `npm ci`: the app does not need it, and it competes with the start for the 2 CPU cores; developers run it once themselves
   - No `postStartCommand` that needs the user; all runtime steps live in container entrypoints
 - `docker-compose.yml`: `db` (postgres, healthcheck), `mailpit`, `api` (entrypoint: secret → migrate → seed → `node dist/main`, `restart: unless-stopped`, `depends_on: db healthy`), `web` (`vite preview` with `/api` proxy, `depends_on: api healthy`), `workspace` (dev tools).
 - `apps/api/Dockerfile`: multi-stage, non-root user, `HEALTHCHECK` on `/health/live`.

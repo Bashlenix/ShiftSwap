@@ -26,7 +26,7 @@
 2. Prebuild finishes before the images are published: the professor must still get the newest version. Pinned by the wait script in Task 2, step 1 and checked in Task 3, step 3.
 3. A PR silently testing `main`'s images instead of its own. Pinned by the image ID check in Task 2, step 3.
 4. A developer on a feature branch sees `main`'s app and is confused. Pinned by the README text in Task 2, step 4.
-5. Background `npm ci` fails: the app must still open. Pinned by CI starting the stack without it (Task 2, step 3).
+5. The app must open without `npm ci` in the workspace. Pinned by the dev container never running it (Task 2, step 1).
 
 ---
 
@@ -91,7 +91,7 @@ platform: linux/amd64
 pull_policy: ${SHIFTSWAP_PULL_POLICY:-missing}
 ```
 
-In `devcontainer.json`, rename `onCreateCommand` to `postCreateCommand` (value stays `npm ci`) and add `"initializeCommand": "bash .devcontainer/prepare-images.sh"`.
+In `devcontainer.json`, remove `onCreateCommand` (`npm ci`; developers run it themselves) and add `"initializeCommand": "bash .devcontainer/prepare-images.sh"`.
 
 Create `.devcontainer/prepare-images.sh` (no arguments, always exits 0). It does nothing when `SHIFTSWAP_PULL_POLICY` is `never` or `shiftswap-workspace-1` exists. Otherwise it asks the GitHub API for the publish run of the checked-out commit, waits while it is running (at most 10 minutes; 60 s for API errors or a commit too new to be listed), then pulls both `main` images. A failed pull only prints a warning.
 
@@ -112,7 +112,6 @@ Run `prepare-images.sh` on a branch with its own commits. Expected: it returns w
 - In both jobs, add `docker/setup-buildx-action@v4` and one `docker/build-push-action@v7` step per app with `load: true`, `push: false` and `cache-from: type=gha,scope=<app>`. Do not write the cache from PRs.
 - `stack-smoke` tags: `shiftswap-api` and `shiftswap-web` (the names Compose gives its own builds). Start with `docker compose up -d --wait`, without `--build`.
 - `zero-setup` tags: `ghcr.io/bashlenix/shiftswap-api:ci` and `-web:ci`. Set `SHIFTSWAP_IMAGE_TAG: ci` and `SHIFTSWAP_PULL_POLICY: never` in the job's `env`. The nightly (`schedule`) run uses `main` and `missing` instead and skips the build, so it tests the published images like a real Codespace.
-- Start the dev container with `up --workspace-folder . --skip-non-blocking-commands`, so CI proves the app starts without the background `npm ci`.
 - After the start, add a step that fails unless `docker inspect -f '{{.Image}}' shiftswap-api-1` equals `docker image inspect -f '{{.Id}}' ghcr.io/bashlenix/shiftswap-api:ci`, and the same for `web`.
 
 Run actionlint as in Task 1. Expected: exit code 0.
@@ -120,7 +119,7 @@ Run actionlint as in Task 1. Expected: exit code 0.
 - [ ] **Step 4: Update the docs**
 
 - README "Try it": the Codespace runs the published version of `main`. On a feature branch, run `scripts/codespace-build.sh` in the terminal.
-- `docs/sdd.md` sections on the dev container, environments and CI: published images, background `npm ci`, parallel jobs. The live SDD is the source of truth, so make the same edits there.
+- `docs/sdd.md` sections on the dev container, environments and CI: published images, no automatic `npm ci`, parallel jobs. The live SDD is the source of truth, so make the same edits there.
 
 - [ ] **Step 5: Confirm the README command in a Codespace on this branch**
 
