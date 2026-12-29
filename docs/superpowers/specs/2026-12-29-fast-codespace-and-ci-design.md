@@ -45,7 +45,9 @@ No Codespaces prebuild workflow exists in the repository, so the prebuild is mos
 - New workflow `publish-images.yml`: on push to `main` and on demand, build the API and web images
   and push them to `ghcr.io/bashlenix/shiftswap-api` and `-web`, tagged `main` and the commit SHA.
 - It uses the built-in `GITHUB_TOKEN` with `packages: write`, in this workflow only.
-- The `main` tags move only after both images were built, so the two always match.
+- The `main` tags move only after both images were built, with retries, and only if the commit is
+  still the newest one on `main`. A failed build or an old re-run therefore cannot mix or roll back
+  versions. If tagging itself keeps failing, the run is red and must be re-run.
 - PR workflows never publish.
 
 ### 2. Dev container
@@ -53,13 +55,17 @@ No Codespaces prebuild workflow exists in the repository, so the prebuild is mos
 - `.devcontainer/docker-compose.devcontainer.yml` replaces `build` with the published `image` for
   `api` and `web`. The base `docker-compose.yml` keeps building from source, so laptops are unaffected.
 - Image tag and pull policy come from environment variables. Defaults: `main` and `always`.
-  `always` matters because a prebuild triggered by the same push can finish before the new images
-  are published; without it, the snapshot would keep running the old version.
+- `always` alone does not keep a prebuild fresh: a push starts the prebuild and the publish at the
+  same time, and containers that already exist in the snapshot are not replaced later. So on `main`,
+  an `initializeCommand` script waits (up to 10 minutes) until the images for the checked-out commit
+  are published before any container is created. On other branches it does not wait.
 - `npm ci` moves from `onCreateCommand` to `postCreateCommand`, which runs in the background. Only
   development needs it.
 
 Consequence: a Codespace opened on a feature branch shows the app from `main` until the developer
-runs `docker compose up -d --build`. The README will say so.
+runs `scripts/codespace-build.sh`. It builds from source with the dev container's Compose files; a
+plain `docker compose up --build` would drop the setting that allows sign-in through the Codespaces
+address. The README will say so.
 
 ### 3. CI
 
@@ -92,5 +98,5 @@ runs `docker compose up -d --build`. The README will say so.
 
 ## Risks
 
-- GHCR unreachable: the start fails. Recovery is `docker compose up -d --build`; goes in the README.
+- GHCR unreachable: the start fails. Recovery is `scripts/codespace-build.sh`; goes in the README.
 - Bad merge to `main`: re-run the publish workflow on a revert. SHA tags keep older versions.

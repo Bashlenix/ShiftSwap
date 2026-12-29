@@ -43,8 +43,9 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,scope=${{ matrix.app }},mode=max
 
-  # Moves `main` only after both images were built, so a Codespace never mixes an api and a
-  # web image from different commits because one build failed.
+  # Moves `main` only after both images were built, so a failed build cannot leave the api and
+  # web tags on different commits. The two moves are separate registry calls, hence the retries;
+  # if one still fails, the red run is the signal to re-run this job.
   release:
     needs: build
     runs-on: ubuntu-latest
@@ -58,7 +59,18 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Point the main tags at this commit
         run: |
+          # Re-running an old run must not move the tags back to old code.
+          tip="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)"
+          if [ -z "$tip" ]; then echo "::error::Cannot read the tip of main"; exit 1; fi
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on to $tip; leaving the tags alone"
+            exit 0
+          fi
           for app in api web; do
             image="ghcr.io/bashlenix/shiftswap-$app"
-            docker buildx imagetools create --tag "$image:main" "$image:$GITHUB_SHA"
+            for attempt in 1 2 3 4 5; do
+              docker buildx imagetools create --tag "$image:main" "$image:$GITHUB_SHA" && break
+              if [ "$attempt" = 5 ]; then echo "::error::Could not tag $image"; exit 1; fi
+              sleep 10
+            done
           done
