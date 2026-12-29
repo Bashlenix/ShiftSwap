@@ -305,8 +305,8 @@ describe('trade options and manager review', () => {
         name: 'Una',
         skillNames: ['BAR'],
       });
-      const aMine = await makeShift(a.membershipId, slot(2, 4, 6));
-      const target = await makeShift(ben.membershipId, slot(13, 4, 22));
+      const aMine = await scratchShift(a.membershipId, slot(2, 4, 6));
+      const target = await scratchShift(ben.membershipId, slot(13, 4, 22));
       expect(ids((await options(a, aMine)).body)).toContain(target);
       const s = await ctx.prisma.shift.findUniqueOrThrow({ where: { id: target } });
       await ctx.prisma.unavailability.create({
@@ -326,12 +326,12 @@ describe('trade options and manager review', () => {
         name: 'Many',
         skillNames: ['BAR'],
       });
-      const mineMany = await makeShift(m.membershipId, slot(2, 4, 8));
+      const mineMany = await scratchShift(m.membershipId, slot(2, 4, 8));
       const created: string[] = [];
       for (let d = 3; d <= 14; d += 1) {
         // Skip days that other fixtures use only for Many's own schedule; owners are other people.
         created.push(
-          await makeShift(
+          await scratchShift(
             (await makeMember(ctx, orgId, { accessLevel: 'EMPLOYEE', skillNames: ['BAR'] }))
               .membershipId,
             slot(d, 4, 16),
@@ -366,10 +366,10 @@ describe('trade options and manager review', () => {
         name: 'Olaf',
         skillNames: ['BAR'],
       });
-      const wMine = await makeShift(w.membershipId, at(sunday, 10, 4));
-      const target = await makeShift(owner.membershipId, at(sunday.plus({ days: 1 }), 10, 4));
+      const wMine = await scratchShift(w.membershipId, at(sunday, 10, 4));
+      const target = await scratchShift(owner.membershipId, at(sunday.plus({ days: 1 }), 10, 4));
       expect(ids((await options(w, wMine)).body)).toContain(target);
-      await makeShift(w.membershipId, at(sunday.plus({ days: 3 }), 8, 8));
+      await scratchShift(w.membershipId, at(sunday.plus({ days: 3 }), 8, 8));
       expect(ids((await options(w, wMine)).body)).not.toContain(target);
     });
 
@@ -384,8 +384,8 @@ describe('trade options and manager review', () => {
         name: 'Otto',
         skillNames: ['BAR'],
       });
-      const cMine = await makeShift(c.membershipId, slot(3, 4, 18));
-      const target = await makeShift(owner.membershipId, slot(5, 4, 18));
+      const cMine = await scratchShift(c.membershipId, slot(3, 4, 18));
+      const target = await scratchShift(owner.membershipId, slot(5, 4, 18));
       expect(ids((await options(c, cMine)).body)).toContain(target);
       const m = await ctx.prisma.shift.findUniqueOrThrow({ where: { id: cMine } });
       await ctx.prisma.unavailability.create({
