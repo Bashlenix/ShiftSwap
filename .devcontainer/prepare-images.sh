@@ -18,7 +18,8 @@ finish() {
 
 [ "${SHIFTSWAP_PULL_POLICY:-}" = "never" ] && finish "local images are used"
 # Resumed Codespace, or one created from a prebuild: its containers are kept as they are.
-docker container inspect shiftswap-web-1 >/dev/null 2>&1 && finish "containers already exist"
+# "Rebuild Container" removes the workspace container, so it does fetch the newest images.
+docker container inspect shiftswap-workspace-1 >/dev/null 2>&1 && finish "containers already exist"
 cd "$(dirname "$0")/.." || finish "repository folder not found"
 sha="$(git rev-parse HEAD)" || finish "cannot read the checked-out commit"
 
@@ -39,13 +40,16 @@ publish_state() {
 
 commit_age() { echo $(($(date +%s) - $(git show -s --format=%ct HEAD))); }
 
+seen_running=false
 while [ "$SECONDS" -lt "$limit_seconds" ]; do
   state="$(publish_state)"
   case "$state" in
     done) break ;;
+    running) seen_running=true ;;
     # A brand-new commit may not be listed yet. Older ones (feature branches) never will be.
     none) [ "$(commit_age)" -lt "$grace_seconds" ] || break ;;
-    error) [ "$SECONDS" -lt "$grace_seconds" ] || break ;;
+    # One failed request must not end the wait for a publish that is known to be running.
+    error) $seen_running || [ "$SECONDS" -lt "$grace_seconds" ] || break ;;
   esac
   echo "prepare-images: publish of $sha: $state, waiting"
   sleep 15

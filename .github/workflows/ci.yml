@@ -106,9 +106,10 @@ jobs:
     timeout-minutes: 30
     env:
       COMPOSE_FILES: -f docker-compose.yml -f .devcontainer/docker-compose.devcontainer.yml
-      # Test the images built below, never the published ones.
-      SHIFTSWAP_IMAGE_TAG: ci
-      SHIFTSWAP_PULL_POLICY: never
+      # A PR tests the images built below. The nightly run downloads the published ones, exactly
+      # like the professor's Codespace.
+      SHIFTSWAP_IMAGE_TAG: ${{ github.event_name == 'schedule' && 'main' || 'ci' }}
+      SHIFTSWAP_PULL_POLICY: ${{ github.event_name == 'schedule' && 'missing' || 'never' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -120,6 +121,7 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       # Unchanged layers come from the cache that publish-images.yml writes on main.
       - name: Build this commit's images
+        if: github.event_name != 'schedule'
         uses: docker/bake-action@v7
         with:
           source: .
@@ -134,11 +136,11 @@ jobs:
       # --skip-non-blocking-commands: the app must start without the background `npm ci`.
       - name: Start the dev container (same path as a Codespace)
         run: npx --yes @devcontainers/cli@0.89.0 up --workspace-folder . --skip-non-blocking-commands
-      - name: The running app is this commit's build
+      - name: The running app uses the expected images
         run: |
           for app in api web; do
             running="$(docker inspect -f '{{.Image}}' "shiftswap-$app-1")"
-            built="$(docker image inspect -f '{{.Id}}' "ghcr.io/bashlenix/shiftswap-$app:ci")"
+            built="$(docker image inspect -f '{{.Id}}' "ghcr.io/bashlenix/shiftswap-$app:$SHIFTSWAP_IMAGE_TAG")"
             [ "$running" = "$built" ] || { echo "::error::$app runs $running, not $built"; exit 1; }
           done
       - name: Wait for the login page

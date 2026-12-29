@@ -1118,7 +1118,7 @@ Trunk-based: short-lived feature branches → PR into `main` with one approving 
 7. Playwright smoke E2E + axe against that stack, logging in with a seeded demo account
 8. `npm audit` (fail on critical), `gitleaks`
 
-The CI jobs run in parallel and reuse the image layers cached by the last publish from `main`; the zero-setup check runs the images built from the PR itself. A newer push to a PR cancels its older run.
+The CI jobs run in parallel and reuse the image layers cached by the last publish from `main`; the zero-setup check runs the images built from the PR itself, and in the nightly run the published ones. A newer push to a PR cancels its older run.
 
 **On `main`:** the same pipeline runs nightly (and on demand via `workflow_dispatch`) instead of after every merge, because each merge was already gated by its PR run. GitHub refreshes the Codespaces prebuild for `main` on push as before. Every push to `main` also publishes the API and web images to GHCR (`publish-images.yml`). A red nightly run on `main` is fixed before anything else, because it means the professor's Codespace may not start.
 
